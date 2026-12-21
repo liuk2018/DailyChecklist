@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>我的每日清单</title>
+<link rel="stylesheet" href="styles.css" />
+<script type="importmap">
+{
+  "imports": {
+    "@tauri-apps/api/core": "./vendor/tauri-api/core.js",
+    "@tauri-apps/api/event": "./vendor/tauri-api/event.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="deco" aria-hidden="true">
+      <svg class="rainbow" viewBox="0 0 200 110">
+        <path d="M10 105 A90 90 0 0 1 190 105" fill="none" stroke="#EF5350" stroke-width="13"/>
+        <path d="M24 105 A76 76 0 0 1 176 105" fill="none" stroke="#FFA726" stroke-width="13"/>
+        <path d="M38 105 A62 62 0 0 1 162 105" fill="none" stroke="#FFEE58" stroke-width="13"/>
+        <path d="M52 105 A48 48 0 0 1 148 105" fill="none" stroke="#66BB6A" stroke-width="13"/>
+        <path d="M66 105 A34 34 0 0 1 134 105" fill="none" stroke="#42A5F5" stroke-width="13"/>
+        <ellipse cx="22" cy="102" rx="24" ry="13" fill="#FFFFFF"/>
+        <ellipse cx="178" cy="102" rx="24" ry="13" fill="#FFFFFF"/>
+      </svg>
+      <svg class="sun" viewBox="0 0 100 100">
+        <g stroke="#FFB300" stroke-width="6" stroke-linecap="round">
+          <line x1="50" y1="4" x2="50" y2="16"/><line x1="50" y1="84" x2="50" y2="96"/>
+          <line x1="4" y1="50" x2="16" y2="50"/><line x1="84" y1="50" x2="96" y2="50"/>
+          <line x1="18" y1="18" x2="26" y2="26"/><line x1="74" y1="74" x2="82" y2="82"/>
+          <line x1="82" y1="18" x2="74" y2="26"/><line x1="26" y1="74" x2="18" y2="82"/>
+        </g>
+        <circle cx="50" cy="50" r="27" fill="#FFD54F"/>
+        <circle cx="41" cy="46" r="3.2" fill="#5D4037"/>
+        <circle cx="59" cy="46" r="3.2" fill="#5D4037"/>
+        <path d="M40 56 Q50 65 60 56" fill="none" stroke="#5D4037" stroke-width="3.4" stroke-linecap="round"/>
+        <circle cx="34" cy="54" r="4.5" fill="#FFAB91" opacity="0.85"/>
+        <circle cx="66" cy="54" r="4.5" fill="#FFAB91" opacity="0.85"/>
+      </svg>
+      <span class="star s1">★</span><span class="star s2">★</span><span class="star s3">★</span>
+    </div>
+    <div class="title-wrap">
+      <h1>我的每日清单</h1>
+      <div id="date-line"></div>
+    </div>
+    <nav id="toolbar">
+      <button id="btn-sync" class="tool-btn" title="立即同步">⟳ 同步</button>
+      <button id="btn-calendar" class="tool-btn">📅 日历</button>
+      <button id="btn-edit" class="tool-btn">✏️ 编辑</button>
+      <button id="btn-settings" class="tool-btn">⚙️ 设置</button>
+    </nav>
+  </header>
+  <div id="sync-status"></div>
+  <div id="readonly-banner" class="hidden">
+    <span id="readonly-text"></span>
+    <button id="btn-back-today">回到今天</button>
+  </div>
+
+  <main id="main-view">
+    <section id="progress-card"></section>
+    <section id="pending-section">
+      <h2 class="section-title">还没做完</h2>
+      <div id="pending-list"></div>
+    </section>
+    <section id="done-section">
+      <h2 class="section-title">已经完成的 🎉</h2>
+      <div id="done-list"></div>
+    </section>
+    <section id="bottom-card">
+      <label class="review-label" for="review-input">自我评语</label>
+      <textarea id="review-input" rows="2" placeholder="今天表现怎么样？写一句吧"></textarea>
+      <div class="bottom-row">
+        <div id="stars-line"></div>
+        <button id="btn-parent"></button>
+      </div>
+    </section>
+  </main>
+
+  <section id="edit-view" class="hidden"></section>
+
+  <div id="calendar-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <button id="cal-prev" class="tool-btn">‹</button>
+        <span id="cal-title"></span>
+        <button id="cal-next" class="tool-btn">›</button>
+        <button id="cal-close" class="tool-btn">✕</button>
+      </div>
+      <div id="cal-grid"></div>
+    </div>
+  </div>
+
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span>设置 · WebDAV 同步</span>
+        <button id="settings-close" class="tool-btn">✕</button>
+      </div>
+      <div class="settings-body">
+        <label>WebDAV 地址
+          <input id="set-url" type="text" placeholder="如 http://192.168.1.10:5244/dav" />
+        </label>
+        <label>账号
+          <input id="set-user" type="text" autocomplete="username" />
+        </label>
+        <label>密码
+          <input id="set-pass" type="password" autocomplete="current-password" />
+        </label>
+        <label>远程目录
+          <input id="set-dir" type="text" placeholder="dailylist" />
+        </label>
+        <div class="settings-actions">
+          <button id="btn-test-conn" class="tool-btn">测试连接</button>
+          <button id="btn-sync-now" class="tool-btn primary">立即同步</button>
+        </div>
+        <div id="settings-status"></div>
+        <hr />
+        <div class="settings-actions">
+          <button id="btn-export" class="tool-btn">导出数据 JSON</button>
+          <label class="tool-btn file-label">导入数据 JSON
+            <input id="import-file" type="file" accept="application/json,.json" hidden />
+          </label>
+        </div>
+        <p class="hint">导入会与当前数据合并（按时间戳取新），不会直接覆盖。</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="celebration" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
