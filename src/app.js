@@ -1,0 +1,889 @@
+// app.js — 我的每日清单 Win 版界面与交互
+// Tauri 环境：tauri-plugin-store 本地持久化 + tauri-plugin-http 走 Rust 发 WebDAV 请求
+// 浏览器环境（调试）：localStorage + 普通 fetch 回退
+
+import { mergeData, deriveDone, activeLeaves } from './merge.js';
+import {
+  newId, todayStr, emptyData, ensureDay, syncDayWithTemplate,
+  refreshMirror, dayProgress, paletteFor,
+} from './model.js';
+import { createSyncEngine } from './sync.js';
+
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------------- 存储层 ----------------
+const inTauri = typeof window !== 'undefined' && !!window.__TAURI__;
+let store = null;
+let fetchFn = (...args) => window.fetch(...args);
+
+async function initStorage() {
+  if (inTauri) {
+    const { load } = await import('./vendor/plugin-store.js');
+    store = await load('dailylist.json', { autoSave: true });
+    const http = await import('./vendor/plugin-http.js');
+    fetchFn = http.fetch;
+  }
+}
+async function kvGet(key) {
+  if (store) return (await store.get(key)) ?? null;
+  const raw = localStorage.getItem('dailylist:' + key);
+  return raw ? JSON.parse(raw) : null;
+}
+async function kvSet(key, value) {
+  if (store) { await store.set(key, value); await store.save(); }
+  else localStorage.setItem('dailylist:' + key, JSON.stringify(value));
+}
+
+// ---------------- 状态 ----------------
+let data = null;
+let settings = { webdavUrl: '', username: '', password: '', remoteDir: 'dailylist' };
+let collapsed = {}; // { [itemId|subId]: true }
+let viewDate = todayStr();
+let editing = false;
+let calCursor = new Date(); calCursor.setDate(1);
+let adding = null;   // { subId, type: 'entry'|'detail' }
+let renaming = null; // { kind: 'entry'|'detail', id }
+let lastAllDone = false;
+let syncEngine = null;
+let pushTimer = null;
+let lastSync = null; // { ok, at, message }
+
+const isToday = () => viewDate === todayStr();
+const viewDay = () => data.days[viewDate] ?? null;
+
+async function persist() {
+  await kvSet('data', data);
+  await kvSet('settings', settings);
+  await kvSet('collapsed', collapsed);
+}
+
+function schedulePush() {
+  if (!settings.webdavUrl) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => { syncEngine?.push().catch(() => {}); }, 2000);
+}
+
+// 所有数据变更走这里：推导完成状态 → 镜像刷新 → 落盘 → 防抖上传 → 重渲染
+async function mutate(fn, { rerender = true } = {}) {
+  fn();
+  const today = data.days[todayStr()];
+  if (today) refreshMirror(today);
+  deriveDone(data);
+  await persist();
+  schedulePush();
+  if (rerender) render();
+  checkCelebration();
+}
+
+function checkCelebration() {
+  const day = data.days[todayStr()];
+  const { done, total } = dayProgress(day);
+  const all = total > 0 && done === total;
+  if (all && !lastAllDone && isToday()) celebrate();
+  lastAllDone = all;
+}
+
+function celebrate() {
+  const box = $('#celebration');
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  const glyphs = ['⭐', '🌟', '✨', '🎉', '★'];
+  for (let i = 0; i < 42; i++) {
+    const s = document.createElement('span');
+    s.className = 'fall-star';
+    s.textContent = glyphs[i % glyphs.length];
+    s.style.left = Math.random() * 100 + 'vw';
+    s.style.animationDuration = 1.8 + Math.random() * 1.6 + 's';
+    s.style.animationDelay = Math.random() * 0.7 + 's';
+    box.appendChild(s);
+  }
+  setTimeout(() => { box.classList.add('hidden'); box.innerHTML = ''; }, 4200);
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+// ---------------- 彩虹圆盘 ----------------
+function disc(pct, size, centerText) {
+  const p = Math.max(0, Math.min(100, pct));
+  const stops = [
+    ['#EF5350', 0], ['#FFA726', 0.2], ['#FFEE58', 0.4], ['#66BB6A', 0.6], ['#42A5F5', 0.8],
+  ].map(([c, f]) => `${c} ${(p * f).toFixed(1)}%`).join(', ');
+  const bg = p > 0
+    ? `conic-gradient(from -90deg, ${stops}, #42A5F5 ${p}%, #EFEBE9 ${p}%)`
+    : '#EFEBE9';
+  const inner = Math.round(size * 0.68);
+  return `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${bg};
+    display:flex;align-items:center;justify-content:center;margin:0 auto">
+    <div style="width:${inner}px;height:${inner}px;border-radius:50%;background:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:${Math.round(size * 0.24)}px;
+    font-weight:bold;color:#6D4C41">${esc(centerText)}</div></div>`;
+}
+
+function starsFor(pct) {
+  if (pct >= 100) return 5;
+  if (pct >= 80) return 4;
+  if (pct >= 60) return 3;
+  if (pct >= 40) return 2;
+  if (pct >= 20) return 1;
+  return 0;
+}
+
+// ---------------- 渲染 ----------------
+const WEEK_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+function mondayOf(d) {
+  const x = new Date(d); x.setHours(0, 0, 0, 0);
+  const offset = (x.getDay() + 6) % 7;
+  x.setDate(x.getDate() - offset);
+  return x;
+}
+
+function renderHeader() {
+  const d = new Date(viewDate + 'T00:00:00');
+  const week = WEEK_NAMES[(d.getDay() + 6) % 7];
+  $('#date-line').textContent =
+    `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${week}` +
+    (isToday() ? ' · 今天' : '');
+  $('#readonly-banner').classList.toggle('hidden', isToday());
+  if (!isToday()) $('#readonly-text').textContent = `正在查看 ${viewDate} 的记录（只读）`;
+  renderSyncStatus();
+}
+
+function renderSyncStatus() {
+  const el = $('#sync-status');
+  if (!settings.webdavUrl) {
+    el.textContent = '未配置同步（设置里填写 WebDAV）';
+    el.className = '';
+    return;
+  }
+  if (!lastSync) { el.textContent = ''; return; }
+  const time = new Date(lastSync.at).toLocaleTimeString('zh-CN', { hour12: false });
+  el.textContent = lastSync.ok
+    ? `上次同步 ${time} ✓`
+    : `同步失败 ${time}：${lastSync.message}（本地数据已保留）`;
+  el.className = lastSync.ok ? '' : 'error';
+  const ss = $('#settings-status');
+  if (ss) {
+    ss.textContent = el.textContent;
+    ss.className = lastSync.ok ? '' : 'error';
+  }
+}
+
+function renderProgress() {
+  const day = viewDay();
+  const { done, total } = dayProgress(day);
+  const pct = total ? Math.round((done / total) * 100) : 0;
+
+  // 本周（周一到周日），分母只算到今天
+  const mon = mondayOf(new Date());
+  let wDone = 0, wTotal = 0;
+  const dayCells = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(mon); d.setDate(mon.getDate() + i);
+    const ds = todayStr(d);
+    const p = dayProgress(data.days[ds]);
+    const isFuture = ds > todayStr();
+    if (!isFuture) { wDone += p.done; wTotal += p.total; }
+    const dpct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+    dayCells.push(`<div class="week-day ${ds === todayStr() ? 'today' : ''}">
+      <span class="ring">${disc(isFuture ? 0 : dpct, 46, isFuture ? '·' : `${p.done}/${p.total}`)}</span>
+      <div>${WEEK_NAMES[i]}</div></div>`);
+  }
+  const wPct = wTotal ? Math.round((wDone / wTotal) * 100) : 0;
+
+  $('#progress-card').innerHTML = `
+    <div class="disc-wrap">${disc(pct, 96, pct + '%')}
+      <div class="disc-label">${isToday() ? '今日' : '当日'} ${done}/${total} 项</div></div>
+    <div class="disc-wrap">${disc(wPct, 96, wPct + '%')}
+      <div class="disc-label">本周 ${wDone}/${wTotal} 项</div></div>
+    <div class="week-discs">${dayCells.join('')}</div>`;
+
+  const stars = starsFor(pct);
+  $('#stars-line').innerHTML =
+    '⭐'.repeat(stars) + '☆'.repeat(5 - stars) +
+    `<span class="score">今日得分 ${done}/${total} 项</span>`;
+}
+
+function leafRow(leaf, kind, subId, readonly) {
+  const isRenaming = renaming?.kind === kind && renaming?.id === leaf.id;
+  const textHtml = isRenaming
+    ? `<input class="rename-input" data-rename-input value="${esc(leaf.text)}" />`
+    : `<span class="leaf-text">${esc(leaf.text)}</span>`;
+  return `<div class="leaf-row ${leaf.done ? 'done' : ''}">
+    <button class="small-check" data-action="toggle-leaf" data-kind="${kind}"
+      data-sub="${subId}" data-id="${leaf.id}" ${readonly ? 'disabled' : ''}>${leaf.done ? '✓' : ''}</button>
+    ${textHtml}
+    ${leaf.source === 'today' ? '<span class="today-tag">今天</span>' : ''}
+    ${readonly || leaf.source === 'mirror' ? '' : `
+      <button class="icon-btn" data-action="rename-leaf" data-kind="${kind}" data-id="${leaf.id}" title="改名">✏️</button>
+      <button class="icon-btn danger" data-action="delete-leaf" data-kind="${kind}"
+        data-sub="${subId}" data-id="${leaf.id}" title="删除">✕</button>`}
+  </div>`;
+}
+
+function addRow(subId, type, placeholder) {
+  if (!adding || adding.subId !== subId || adding.type !== type) return '';
+  return `<div class="add-row">
+    <input data-add-input placeholder="${placeholder}" />
+    <button class="tool-btn primary" data-action="confirm-add">添加</button>
+    <button class="tool-btn" data-action="cancel-add">取消</button>
+  </div>`;
+}
+
+function subBlock(item, sub, readonly) {
+  const entries = activeLeaves(sub.entries);
+  const details = activeLeaves(sub.details);
+  const isSubject = sub.kind === 'subject';
+  const leaves = isSubject ? entries : details;
+  const hasLeaves = leaves.length > 0;
+  const doneCount = leaves.filter((l) => l.done).length;
+  const foldable = sub.hasDetails || isSubject;
+  const isCollapsed = !!collapsed[sub.id];
+  const manualToggle = !hasLeaves && !readonly;
+
+  let hint = '';
+  if (isSubject && !hasLeaves) hint = '<span class="sub-hint">没作业点一下完成</span>';
+  if (!isSubject && sub.mirrorHomework && !hasLeaves)
+    hint = '<span class="sub-hint">第 8 项还没填今天的作业，可手动添加或点一下完成</span>';
+
+  let leavesHtml = '';
+  if (foldable && !isCollapsed) {
+    if (hasLeaves) {
+      leavesHtml = `<div class="leaves">${leaves.map((l) =>
+        leafRow(l, isSubject ? 'entry' : 'detail', sub.id, readonly)).join('')}</div>`;
+    } else if (isSubject) {
+      leavesHtml = '';
+    } else if (sub.mirrorHomework) {
+      leavesHtml = '<div class="empty-hint">还没有作业条目</div>';
+    }
+    if (!readonly) {
+      leavesHtml += isSubject
+        ? addRow(sub.id, 'entry', '输入作业名字，留空自动编号，回车连续添加')
+        : addRow(sub.id, 'detail', '输入名称，回车连续添加');
+    }
+  }
+
+  const addBtn = readonly ? '' : isSubject
+    ? `<button class="add-btn" style="background:${item.color}" data-action="start-add"
+         data-sub="${sub.id}" data-type="entry">＋作业</button>`
+    : sub.hasDetails
+      ? `<button class="add-btn" style="background:${item.color}" data-action="start-add"
+           data-sub="${sub.id}" data-type="detail">＋添加</button>`
+      : '';
+
+  return `<div class="sub-block">
+    <div class="sub-row ${sub.done ? 'done' : ''} ${manualToggle || foldable ? 'clickable' : ''}"
+      data-action="sub-row" data-item="${item.id}" data-sub="${sub.id}">
+      <button class="small-check" data-action="sub-check" data-item="${item.id}"
+        data-sub="${sub.id}" ${readonly ? 'disabled' : ''}>${sub.done ? '✓' : ''}</button>
+      <span class="sub-text">${esc(sub.text)}${hint}</span>
+      ${hasLeaves ? `<span class="mini-progress">${doneCount}/${leaves.length}${isSubject ? ' 条' : ''}</span>` : ''}
+      ${foldable ? `<span class="fold-arrow ${isCollapsed ? 'collapsed' : ''}">▾</span>` : ''}
+      ${addBtn}
+    </div>
+    ${leavesHtml}
+  </div>`;
+}
+
+function itemBlock(item, index, readonly) {
+  const hasSubs = item.subs.length > 0;
+  const doneSubs = item.subs.filter((s) => s.done).length;
+  const isCollapsed = !!collapsed[item.id];
+  const subsHtml = hasSubs && !isCollapsed
+    ? `<div class="subs">${item.subs.map((s) => subBlock(item, s, readonly)).join('')}</div>`
+    : '';
+  return `<div class="item-block">
+    <div class="item-row ${item.done ? 'done' : ''} clickable" style="background:${item.bg}"
+      data-action="item-row" data-item="${item.id}">
+      <span class="num-circle" style="background:${item.accent}">${index + 1}</span>
+      <span class="icon-circle" style="color:${item.color}">${esc(item.icon)}</span>
+      <span class="item-text" style="color:${item.color}">${esc(item.text)}</span>
+      ${item.done ? '<span class="done-mark">✅</span>' : ''}
+      ${hasSubs ? `<span class="mini-progress">${doneSubs}/${item.subs.length}</span>
+        <span class="fold-arrow ${isCollapsed ? 'collapsed' : ''}">▾</span>` : ''}
+      <span class="big-check">${item.done ? '✓' : ''}</span>
+    </div>
+    ${subsHtml}
+  </div>`;
+}
+
+function renderLists() {
+  const day = viewDay();
+  const readonly = !isToday();
+  if (!day) {
+    $('#pending-list').innerHTML = '<div class="empty-hint">这一天没有记录</div>';
+    $('#done-list').innerHTML = '';
+    $('#done-section').classList.add('hidden');
+    return;
+  }
+  const indexed = day.items.map((item, i) => ({ item, i }));
+  const pending = indexed.filter(({ item }) => !item.done);
+  const done = indexed.filter(({ item }) => item.done);
+  $('#pending-list').innerHTML = pending.length
+    ? pending.map(({ item, i }) => itemBlock(item, i, readonly)).join('')
+    : '<div class="empty-hint">全部做完啦 🎉</div>';
+  $('#done-section').classList.toggle('hidden', done.length === 0);
+  $('#done-list').innerHTML = done.map(({ item, i }) => itemBlock(item, i, readonly)).join('');
+
+  // 评语：非聚焦时才回填，避免打断拼音组字
+  const reviewEl = $('#review-input');
+  if (document.activeElement !== reviewEl) reviewEl.value = day.review ?? '';
+  reviewEl.disabled = readonly;
+
+  const parentBtn = $('#btn-parent');
+  if (day.parentAt) {
+    const t = new Date(day.parentAt);
+    parentBtn.textContent = `家长已看 ✓ ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+    parentBtn.classList.add('confirmed');
+  } else {
+    parentBtn.textContent = '家长已看';
+    parentBtn.classList.remove('confirmed');
+  }
+  parentBtn.disabled = readonly;
+
+  // 添加/改名输入框自动聚焦
+  const addInput = document.querySelector('[data-add-input]');
+  if (addInput) addInput.focus();
+  const renameInput = document.querySelector('[data-rename-input]');
+  if (renameInput) { renameInput.focus(); renameInput.select(); }
+}
+
+function render() {
+  renderHeader();
+  $('#main-view').classList.toggle('hidden', editing);
+  $('#edit-view').classList.toggle('hidden', !editing);
+  if (editing) renderEdit();
+  else { renderProgress(); renderLists(); }
+}
+
+// ---------------- 编辑模式 ----------------
+function renderEdit() {
+  const t = data.template;
+  const itemsHtml = t.items.map((item, ii) => `
+    <div class="edit-item">
+      <div class="edit-row">
+        <span class="num-circle" style="background:${item.accent}">${ii + 1}</span>
+        <input type="text" class="grow" value="${esc(item.text)}"
+          data-edit="item-text" data-item="${item.id}" />
+        <button class="tool-btn" data-action="add-sub" data-item="${item.id}">＋子项</button>
+        <button class="icon-btn danger" data-action="delete-item" data-item="${item.id}">🗑 删除大项</button>
+      </div>
+      ${item.subs.map((sub) => `
+      <div class="edit-sub">
+        <div class="edit-row">
+          <input type="text" class="grow" value="${esc(sub.text)}"
+            data-edit="sub-text" data-item="${item.id}" data-sub="${sub.id}" />
+          <button class="icon-btn danger" data-action="delete-sub"
+            data-item="${item.id}" data-sub="${sub.id}">🗑</button>
+        </div>
+        <div class="edit-row switches">
+          <label><input type="checkbox" data-edit="sub-kind" data-item="${item.id}"
+            data-sub="${sub.id}" ${sub.kind === 'subject' ? 'checked' : ''} /> 科目·可加作业</label>
+          <label><input type="checkbox" data-edit="sub-details" data-item="${item.id}"
+            data-sub="${sub.id}" ${sub.hasDetails ? 'checked' : ''} /> 可加细节条目</label>
+          <label><input type="checkbox" data-edit="sub-mirror" data-item="${item.id}"
+            data-sub="${sub.id}" ${sub.mirrorHomework ? 'checked' : ''} /> 自动显示作业</label>
+        </div>
+        ${sub.hasDetails ? `
+        <div class="edit-details">
+          <div class="edit-label">固定细节（每天出现）</div>
+          <div>${sub.details.map((d) => `<span class="chip">${esc(d.text)}
+            <button data-action="delete-fixed" data-item="${item.id}" data-sub="${sub.id}"
+              data-id="${d.id}">✕</button></span>`).join('')}</div>
+          <div class="edit-row">
+            <input type="text" placeholder="新增固定细节，回车添加"
+              data-fixed-input data-item="${item.id}" data-sub="${sub.id}" />
+          </div>
+        </div>` : ''}
+      </div>`).join('')}
+    </div>`).join('');
+
+  $('#edit-view').innerHTML = `
+    <div class="edit-head">
+      <h2>编辑清单</h2>
+      <button class="tool-btn primary" data-action="exit-edit">完成</button>
+    </div>
+    <p class="hint">改动只影响今天和以后，历史记录不变。</p>
+    ${itemsHtml}
+    <button class="tool-btn" data-action="add-item">＋ 新增大项</button>`;
+}
+
+function templateChanged() {
+  data.template.updatedAt = Date.now();
+  const today = ensureDay(data, todayStr());
+  syncDayWithTemplate(today, data.template);
+  refreshMirror(today);
+}
+
+const findTemplateItem = (id) => data.template.items.find((i) => i.id === id);
+const findTemplateSub = (itemId, subId) =>
+  findTemplateItem(itemId)?.subs.find((s) => s.id === subId);
+const findDayItem = (id) => viewDay()?.items.find((i) => i.id === id);
+const findDaySub = (itemId, subId) =>
+  findDayItem(itemId)?.subs.find((s) => s.id === subId);
+
+// ---------------- 交互 ----------------
+async function toggleItem(itemId) {
+  if (!isToday()) return;
+  const item = findDayItem(itemId);
+  if (!item) return;
+  if (item.subs.length > 0) {
+    // 有子项：点行折叠/展开
+    collapsed[itemId] = !collapsed[itemId];
+    await kvSet('collapsed', collapsed);
+    render();
+    return;
+  }
+  await mutate(() => {
+    item.done = !item.done;
+    item.updatedAt = Date.now();
+    viewDay().updatedAt = Date.now();
+  });
+}
+
+async function handleAction(action, el) {
+  const { item: itemId, sub: subId, id, kind, type } = el.dataset;
+  switch (action) {
+    case 'item-row':
+      await toggleItem(itemId);
+      break;
+    case 'sub-row': {
+      // 点子项行：可折叠的折叠/展开（勾选走 sub-check 按钮）
+      const sub = findDaySub(itemId, subId);
+      if (sub && (sub.hasDetails || sub.kind === 'subject')) {
+        collapsed[subId] = !collapsed[subId];
+        await kvSet('collapsed', collapsed);
+        render();
+      }
+      break;
+    }
+    case 'sub-check': {
+      if (!isToday()) return;
+      const sub = findDaySub(itemId, subId);
+      if (!sub) return;
+      const leaves = sub.kind === 'subject'
+        ? activeLeaves(sub.entries) : activeLeaves(sub.details);
+      if (leaves.length > 0) {
+        toast(sub.kind === 'subject' ? '把作业条目勾完，科目自动完成' : '把细节条目勾完，子项自动完成');
+        return;
+      }
+      await mutate(() => {
+        sub.done = !sub.done;
+        sub.updatedAt = Date.now();
+        viewDay().updatedAt = Date.now();
+      });
+      break;
+    }
+    case 'toggle-leaf': {
+      if (!isToday()) return;
+      const sub = [...viewDay().items.flatMap((i) => i.subs)].find((s) => s.id === subId);
+      const leaf = (kind === 'entry' ? sub?.entries : sub?.details)?.find((l) => l.id === id);
+      if (!leaf) return;
+      await mutate(() => {
+        leaf.done = !leaf.done;
+        leaf.updatedAt = Date.now();
+        viewDay().updatedAt = Date.now();
+      });
+      break;
+    }
+    case 'start-add':
+      adding = { subId, type };
+      collapsed[subId] = false;
+      render();
+      break;
+    case 'cancel-add':
+      adding = null;
+      render();
+      break;
+    case 'confirm-add':
+      await confirmAdd();
+      break;
+    case 'rename-leaf':
+      renaming = { kind, id };
+      render();
+      break;
+    case 'delete-leaf': {
+      if (!confirm('删除这一条？')) return;
+      const sub = [...viewDay().items.flatMap((i) => i.subs)].find((s) => s.id === subId);
+      const leaf = (kind === 'entry' ? sub?.entries : sub?.details)?.find((l) => l.id === id);
+      if (!leaf) return;
+      await mutate(() => {
+        leaf.deleted = true;
+        leaf.updatedAt = Date.now();
+        viewDay().updatedAt = Date.now();
+      });
+      break;
+    }
+    // ---- 编辑模式 ----
+    case 'exit-edit':
+      editing = false;
+      render();
+      break;
+    case 'add-item': {
+      const n = data.template.items.length;
+      await mutate(() => {
+        data.template.items.push({
+          id: newId('item'), text: '新的一项', icon: '新',
+          ...paletteFor(n), sort: n, subs: [],
+        });
+        templateChanged();
+      });
+      break;
+    }
+    case 'delete-item': {
+      const item = findTemplateItem(itemId);
+      if (!confirm(`删除大项「${item?.text}」？今天起不再出现，历史记录保留。`)) return;
+      await mutate(() => {
+        data.template.items = data.template.items.filter((i) => i.id !== itemId);
+        data.template.items.forEach((i, idx) => { i.sort = idx; });
+        templateChanged();
+      });
+      break;
+    }
+    case 'add-sub': {
+      const item = findTemplateItem(itemId);
+      await mutate(() => {
+        item.subs.push({
+          id: newId('sub'), text: '新子项', kind: 'check',
+          hasDetails: false, mirrorHomework: false,
+          sort: item.subs.length, details: [],
+        });
+        templateChanged();
+      });
+      break;
+    }
+    case 'delete-sub': {
+      const sub = findTemplateSub(itemId, subId);
+      if (!confirm(`删除子项「${sub?.text}」？`)) return;
+      await mutate(() => {
+        const item = findTemplateItem(itemId);
+        item.subs = item.subs.filter((s) => s.id !== subId);
+        item.subs.forEach((s, idx) => { s.sort = idx; });
+        templateChanged();
+      });
+      break;
+    }
+    case 'delete-fixed': {
+      await mutate(() => {
+        const sub = findTemplateSub(itemId, subId);
+        sub.details = sub.details.filter((d) => d.id !== id);
+        templateChanged();
+      });
+      break;
+    }
+  }
+}
+
+async function confirmAdd() {
+  const input = document.querySelector('[data-add-input]');
+  if (!input || !adding) return;
+  const text = input.value.trim();
+  const { subId, type } = adding;
+  const sub = [...viewDay().items.flatMap((i) => i.subs)].find((s) => s.id === subId);
+  if (!sub) { adding = null; render(); return; }
+  await mutate(() => {
+    const now = Date.now();
+    if (type === 'entry') {
+      const count = activeLeaves(sub.entries).length;
+      sub.entries.push({
+        id: newId('entry'), text: text || `作业 ${count + 1}`,
+        done: false, updatedAt: now, deleted: false,
+      });
+    } else {
+      if (!text) return;
+      sub.details.push({
+        id: newId('det'), text, done: false, source: 'today',
+        updatedAt: now, deleted: false,
+        sort: 1000 + activeLeaves(sub.details).length,
+      });
+    }
+    viewDay().updatedAt = now;
+  }, { rerender: false });
+  // 回车连续添加：保持输入行打开并清空（mutate 已落盘，这里只重渲染）
+  render();
+}
+
+async function confirmRename() {
+  const input = document.querySelector('[data-rename-input]');
+  if (!input || !renaming) return;
+  const text = input.value.trim();
+  const { kind, id } = renaming;
+  renaming = null;
+  if (!text) { render(); return; }
+  await mutate(() => {
+    for (const item of viewDay().items) {
+      for (const sub of item.subs) {
+        const leaf = (kind === 'entry' ? sub.entries : sub.details).find((l) => l.id === id);
+        if (leaf) { leaf.text = text; leaf.updatedAt = Date.now(); }
+      }
+    }
+    viewDay().updatedAt = Date.now();
+  });
+}
+
+// ---------------- 日历 ----------------
+function renderCalendar() {
+  const y = calCursor.getFullYear(), m = calCursor.getMonth();
+  $('#cal-title').textContent = `${y}年${m + 1}月`;
+  const first = new Date(y, m, 1);
+  const lead = (first.getDay() + 6) % 7;
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  let html = WEEK_NAMES.map((w) => `<div class="cal-weekday">${w}</div>`).join('');
+  for (let i = 0; i < lead; i++) html += '<div class="cal-day empty"></div>';
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ds = todayStr(new Date(y, m, d));
+    const p = dayProgress(data.days[ds]);
+    const full = p.total > 0 && p.done === p.total;
+    html += `<button class="cal-day ${ds === todayStr() ? 'today' : ''} ${full ? 'full' : ''}"
+      data-cal-day="${ds}">${d}
+      <span class="cal-prog">${p.total ? `${p.done}/${p.total}` : '·'}</span></button>`;
+  }
+  $('#cal-grid').innerHTML = html;
+}
+
+// ---------------- 同步装配 ----------------
+function setupSync() {
+  syncEngine = createSyncEngine({
+    fetchFn: (...args) => fetchFn(...args),
+    getLocal: () => data,
+    setLocal: async (merged) => {
+      data = merged;
+      ensureDay(data, todayStr());
+      refreshMirror(data.days[todayStr()]);
+      deriveDone(data);
+      await persist();
+      render();
+    },
+    getSettings: () => settings,
+    onStatus: (s) => {
+      if (s.state === 'ok') lastSync = { ok: true, at: s.at };
+      if (s.state === 'error') lastSync = { ok: false, at: s.at, message: s.message };
+      renderSyncStatus();
+    },
+  });
+}
+
+// ---------------- 初始化 ----------------
+async function init() {
+  await initStorage();
+  const savedData = await kvGet('data');
+  const initialized = await kvGet('initialized');
+  if (savedData?.version === 1) {
+    data = savedData;
+  } else if (initialized) {
+    // 已初始化过但数据为空：保持空模板，不复活默认 8 项
+    data = { version: 1, template: { updatedAt: Date.now(), items: [] }, days: {} };
+  } else {
+    data = emptyData();
+    await kvSet('initialized', true);
+  }
+  settings = { ...settings, ...(await kvGet('settings') ?? {}) };
+  collapsed = (await kvGet('collapsed')) ?? {};
+  ensureDay(data, todayStr());
+  refreshMirror(data.days[todayStr()]);
+  deriveDone(data);
+  const { done, total } = dayProgress(data.days[todayStr()]);
+  lastAllDone = total > 0 && done === total;
+  await persist();
+  setupSync();
+  render();
+  if (settings.webdavUrl) syncEngine.pull().catch(() => {});
+}
+
+// ---------------- 事件绑定 ----------------
+document.addEventListener('click', async (e) => {
+  const calDay = e.target.closest('[data-cal-day]');
+  if (calDay) {
+    const ds = calDay.dataset.calDay;
+    if (ds > todayStr()) { toast('还没到那一天'); return; }
+    viewDate = ds;
+    adding = null; renaming = null;
+    $('#calendar-modal').classList.add('hidden');
+    render();
+    return;
+  }
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  // 子项行内的按钮（勾选/添加）不触发行折叠
+  if (action !== 'sub-row') e.stopPropagation();
+  await handleAction(action, el);
+});
+
+document.addEventListener('keydown', async (e) => {
+  if (e.target.matches('[data-add-input]')) {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); await confirmAdd(); }
+    if (e.key === 'Escape') { adding = null; render(); }
+  }
+  if (e.target.matches('[data-rename-input]')) {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); await confirmRename(); }
+    if (e.key === 'Escape') { renaming = null; render(); }
+  }
+  if (e.target.matches('[data-fixed-input]') && e.key === 'Enter' && !e.isComposing) {
+    const text = e.target.value.trim();
+    if (!text) return;
+    const { item: itemId, sub: subId } = e.target.dataset;
+    await mutate(() => {
+      const sub = findTemplateSub(itemId, subId);
+      sub.details.push({ id: newId('det'), text, sort: sub.details.length });
+      templateChanged();
+    });
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target.closest('[data-edit]');
+  if (!el) return;
+  const { edit, item: itemId, sub: subId } = el.dataset;
+  await mutate(() => {
+    if (edit === 'item-text') {
+      const item = findTemplateItem(itemId);
+      item.text = el.value.trim() || item.text;
+      item.icon = [...item.text][0] ?? item.icon;
+    } else if (edit === 'sub-text') {
+      const sub = findTemplateSub(itemId, subId);
+      sub.text = el.value.trim() || sub.text;
+    } else if (edit === 'sub-kind') {
+      findTemplateSub(itemId, subId).kind = el.checked ? 'subject' : 'check';
+    } else if (edit === 'sub-details') {
+      findTemplateSub(itemId, subId).hasDetails = el.checked;
+    } else if (edit === 'sub-mirror') {
+      const sub = findTemplateSub(itemId, subId);
+      sub.mirrorHomework = el.checked;
+      if (el.checked) sub.hasDetails = true;
+    }
+    templateChanged();
+  });
+});
+
+// 自我评语：本地草稿 + 防抖保存，组字期间不保存
+let reviewTimer = null;
+let composing = false;
+const reviewEl = $('#review-input');
+reviewEl.addEventListener('compositionstart', () => { composing = true; });
+reviewEl.addEventListener('compositionend', () => {
+  composing = false;
+  reviewEl.dispatchEvent(new Event('input'));
+});
+reviewEl.addEventListener('input', () => {
+  if (composing || !isToday()) return;
+  clearTimeout(reviewTimer);
+  reviewTimer = setTimeout(async () => {
+    await mutate(() => {
+      const day = viewDay();
+      day.review = reviewEl.value;
+      day.reviewUpdatedAt = Date.now();
+      day.updatedAt = Date.now();
+    }, { rerender: false });
+  }, 600);
+});
+
+$('#btn-parent').addEventListener('click', async () => {
+  if (!isToday()) return;
+  await mutate(() => {
+    const day = viewDay();
+    day.parentAt = day.parentAt ? null : Date.now();
+    day.parentUpdatedAt = Date.now();
+    day.updatedAt = Date.now();
+  });
+});
+
+$('#btn-back-today').addEventListener('click', () => {
+  viewDate = todayStr();
+  render();
+});
+$('#btn-calendar').addEventListener('click', () => {
+  calCursor = new Date(); calCursor.setDate(1);
+  renderCalendar();
+  $('#calendar-modal').classList.remove('hidden');
+});
+$('#cal-close').addEventListener('click', () => $('#calendar-modal').classList.add('hidden'));
+$('#cal-prev').addEventListener('click', () => { calCursor.setMonth(calCursor.getMonth() - 1); renderCalendar(); });
+$('#cal-next').addEventListener('click', () => { calCursor.setMonth(calCursor.getMonth() + 1); renderCalendar(); });
+$('#btn-edit').addEventListener('click', () => { editing = !editing; render(); });
+$('#btn-sync').addEventListener('click', async () => {
+  if (!settings.webdavUrl) { toast('先在设置里填写 WebDAV'); openSettings(); return; }
+  try { await syncEngine.push(); toast('同步完成 ✓'); }
+  catch (e) { toast('同步失败：' + e.message); }
+});
+
+// 设置
+function openSettings() {
+  $('#set-url').value = settings.webdavUrl;
+  $('#set-user').value = settings.username;
+  $('#set-pass').value = settings.password;
+  $('#set-dir').value = settings.remoteDir;
+  renderSyncStatus();
+  $('#settings-modal').classList.remove('hidden');
+}
+async function saveSettingsFromForm() {
+  settings = {
+    webdavUrl: $('#set-url').value.trim(),
+    username: $('#set-user').value.trim(),
+    password: $('#set-pass').value,
+    remoteDir: $('#set-dir').value.trim() || 'dailylist',
+  };
+  await persist();
+  renderSyncStatus();
+}
+$('#btn-settings').addEventListener('click', openSettings);
+$('#settings-close').addEventListener('click', async () => {
+  await saveSettingsFromForm();
+  $('#settings-modal').classList.add('hidden');
+});
+$('#btn-test-conn').addEventListener('click', async () => {
+  await saveSettingsFromForm();
+  const ss = $('#settings-status');
+  ss.textContent = '正在测试连接…'; ss.className = '';
+  try {
+    const r = await syncEngine.testConnection();
+    ss.textContent = r.note + ' ✓';
+  } catch (e) {
+    ss.textContent = '测试失败：' + e.message;
+    ss.className = 'error';
+  }
+});
+$('#btn-sync-now').addEventListener('click', async () => {
+  await saveSettingsFromForm();
+  try { await syncEngine.push(); toast('同步完成 ✓'); }
+  catch (e) { toast('同步失败：' + e.message); }
+});
+$('#btn-export').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `每日清单数据_${todayStr()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+$('#import-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const imported = JSON.parse(await file.text());
+    if (imported?.version !== 1 || !imported.template || !imported.days) {
+      throw new Error('文件格式不对');
+    }
+    data = mergeData(data, imported);
+    ensureDay(data, todayStr());
+    refreshMirror(data.days[todayStr()]);
+    deriveDone(data);
+    await persist();
+    schedulePush();
+    render();
+    toast('导入并合并完成 ✓');
+  } catch (err) {
+    toast('导入失败：' + err.message);
+  }
+  e.target.value = '';
+});
+
+init();
