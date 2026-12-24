@@ -12,9 +12,6 @@
         },
         {
           "url": "https://**"
-        },
-        {
-          "url": "*"
         }
       ],
       "identifier": "http:default"
