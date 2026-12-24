@@ -5,6 +5,9 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         // 本地持久化（数据 / 设置 / 折叠状态）
         .plugin(tauri_plugin_store::Builder::default().build())
+        // 自动更新（GitHub Releases latest.json，签名校验）+ 更新后重启
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
