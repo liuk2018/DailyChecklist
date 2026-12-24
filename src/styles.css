@@ -237,3 +237,25 @@ h1 { margin: 0; font-size: 34px; color: #E65100; letter-spacing: 2px; }
   background: rgba(78, 52, 46, 0.92); color: #fff; border-radius: 999px;
   padding: 10px 24px; font-size: 16px; z-index: 70;
 }
+
+/* ---------- 家长 / 学生模式 ---------- */
+.mode-badge {
+  background: #E8F5E9; color: #2E7D32; border: 2px solid #A5D6A7;
+  border-radius: 999px; padding: 7px 14px; font-size: 15px; font-weight: bold;
+}
+.pin-card { width: min(380px, 92vw); }
+.pin-error { min-height: 20px; font-size: 14px; color: #C62828; }
+#pin-change-status { font-size: 14px; min-height: 20px; color: #2E7D32; }
+#pin-change-status.error { color: #C62828; }
+.parent-status { font-size: 15px; color: #A1887F; }
+.parent-status.confirmed { color: #2E7D32; font-weight: bold; }
+#review-input[readonly] { background: #FAF3E3; color: #8D6E63; }
+
+/* ---------- 完成状态标签 ---------- */
+.status-tag {
+  flex: none; font-size: 13px; border-radius: 999px; padding: 2px 10px;
+  white-space: nowrap;
+}
+.status-tag.done { background: #E8F5E9; color: #2E7D32; }
+.status-tag.todo { background: #FFF3E0; color: #E65100; }
+.leaf-row .status-tag { font-size: 12px; padding: 1px 8px; }
