@@ -812,7 +812,7 @@ $('#btn-edit').addEventListener('click', () => { editing = !editing; render(); }
 $('#btn-sync').addEventListener('click', async () => {
   if (!settings.webdavUrl) { toast('先在设置里填写 WebDAV'); openSettings(); return; }
   try { await syncEngine.push(); toast('同步完成 ✓'); }
-  catch (e) { toast('同步失败：' + e.message); }
+  catch (e) { toast('同步失败：' + (e?.message ?? String(e))); }
 });
 
 // 设置
@@ -847,14 +847,14 @@ $('#btn-test-conn').addEventListener('click', async () => {
     const r = await syncEngine.testConnection();
     ss.textContent = r.note + ' ✓';
   } catch (e) {
-    ss.textContent = '测试失败：' + e.message;
+    ss.textContent = '测试失败：' + (e?.message ?? String(e));
     ss.className = 'error';
   }
 });
 $('#btn-sync-now').addEventListener('click', async () => {
   await saveSettingsFromForm();
   try { await syncEngine.push(); toast('同步完成 ✓'); }
-  catch (e) { toast('同步失败：' + e.message); }
+  catch (e) { toast('同步失败：' + (e?.message ?? String(e))); }
 });
 $('#btn-export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
