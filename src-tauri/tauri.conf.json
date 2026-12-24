@@ -41,12 +41,12 @@
   },
   "identifier": "com.liukun.dailylist",
   "productName": "我的每日清单",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGRkRGRkI0MjgxRTQxQjgKUldTNFFSNG90UC85LzJHU1c4QkJVNlpMZDYyd1BQYUw1dnRGbFRhUE5NZENzdE80NXh0RnA5cEsK",
       "endpoints": [
-        "https://github.com/liuk2018/DailyChecklist/releases/latest/download/latest.json"
+        "https://github.com/liuk2018/DailyChecklist-releases/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
