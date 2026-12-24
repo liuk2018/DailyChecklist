@@ -54,9 +54,11 @@ jobs:
       - name: Build and release with Tauri Action
         uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
+          owner: liuk2018
+          repo: DailyChecklist-releases
           tagName: v__VERSION__
           releaseName: 我的每日清单 v__VERSION__
           releaseDraft: false
