@@ -780,6 +780,50 @@ async function init() {
   setupSync();
   render();
   if (settings.webdavUrl) syncEngine.pull().catch(() => {});
+  // 启动后延迟检查更新（仅 Tauri 环境，失败静默，不打扰使用）
+  if (inTauri) setTimeout(() => { checkForUpdate(false); }, 4000);
+}
+
+// ---------------- 自动更新 ----------------
+// 更新源：GitHub Releases 的 latest.json（tauri.conf.json plugins.updater 配置），
+// 安装包带签名校验。浏览器调试环境跳过。
+let updating = false;
+async function checkForUpdate(manual) {
+  const us = $('#update-status');
+  const say = (msg, isError = false) => {
+    if (manual && us) { us.textContent = msg; us.className = isError ? 'error' : ''; }
+  };
+  if (!inTauri) { say('浏览器环境不支持自动更新，请在桌面应用里检查', true); return; }
+  if (updating) { say('正在更新中，请稍候…'); return; }
+  try {
+    say('正在检查更新…');
+    const { check } = await import('./vendor/plugin-updater.js');
+    const update = await check();
+    if (!update) { say('已是最新版本 ✓'); return; }
+    const ok = confirm(
+      `发现新版 v${update.version}（当前 v${update.currentVersion}），现在更新吗？\n更新下载安装后应用会自动重启，数据保留。`);
+    if (!ok) { say(`发现新版 v${update.version}，已取消更新`); return; }
+    updating = true;
+    let downloaded = 0;
+    let total = 0;
+    const progress = (msg) => { say(msg); if (!manual) toast(msg); };
+    progress('正在下载更新…');
+    await update.downloadAndInstall((event) => {
+      if (event.event === 'Started') total = event.data.contentLength ?? 0;
+      if (event.event === 'Progress') {
+        downloaded += event.data.chunkLength;
+        if (total > 0) progress(`正在下载更新… ${Math.round(downloaded / total * 100)}%`);
+      }
+      if (event.event === 'Finished') progress('下载完成，正在安装…');
+    });
+    progress('更新安装完成，正在重启…');
+    const { relaunch } = await import('./vendor/plugin-process.js');
+    await relaunch();
+  } catch (e) {
+    updating = false;
+    // 自动检查失败静默；手动检查给出明确原因
+    say('检查更新失败：' + (e?.message ?? String(e)), true);
+  }
 }
 
 // ---------------- 事件绑定 ----------------
@@ -949,6 +993,7 @@ $('#btn-sync-now').addEventListener('click', async () => {
   try { await syncEngine.push(); toast('同步完成 ✓'); }
   catch (e) { toast('同步失败：' + (e?.message ?? String(e))); }
 });
+$('#btn-check-update').addEventListener('click', () => { checkForUpdate(true); });
 $('#btn-export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
