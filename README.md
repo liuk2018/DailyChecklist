@@ -96,5 +96,27 @@ npm run tauri build  # 打包（Windows 上产出 NSIS 安装包）
 localStorage + 普通 fetch；WebDAV 同步在浏览器里可能被 CORS 拦截，属正常）。
 
 GitHub Actions（`.github/workflows/build.yml`）：push 到 main 或手动触发时，
-在 windows-latest 上跑测试并打包，产物上传为 artifact；
-手动触发时额外发布 Release 附安装包。
+在 windows-latest 与 macos-latest 上跑测试并打包，发布到 GitHub Releases。
+
+## 自动更新
+
+应用启动约 4 秒后自动检查新版（失败静默），家长模式「设置 → 应用更新」
+也可手动检查。更新源是 GitHub Releases 的 `latest.json`，安装包带签名校验，
+下载安装后自动重启，本地数据与设置保留。
+
+发版流程：
+
+1. **递增版本号**：`package.json`、`src-tauri/Cargo.toml`、
+   `src-tauri/tauri.conf.json` 三处一致（如 0.2.0 → 0.2.1）。
+   不递增版本号，已安装的应用检查不到新版。
+2. push 到 main，Actions 用 tauri-action 构建双平台并发布 Release
+   （tag `v版本号`，含安装包、updater 产物与 `latest.json`）。
+3. 已安装的旧版下次启动即提示更新。
+
+签名密钥：更新包用 minisign 私钥签名，私钥只放在 GitHub 仓库
+Secrets 的 `TAURI_SIGNING_PRIVATE_KEY` 里（Settings → Secrets and variables
+→ Actions），不要提交进仓库；公钥在 `tauri.conf.json` 的
+`plugins.updater.pubkey`。私钥丢失将无法再发布可被旧版接受的更新。
+
+注意：自动更新从**装上带更新功能的那一版（0.2.0）之后**才生效；
+更早的版本需要先手动下载新版覆盖安装一次（不用卸载，数据保留）。
