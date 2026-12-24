@@ -36,9 +36,64 @@ async function kvSet(key, value) {
   else localStorage.setItem('dailylist:' + key, JSON.stringify(value));
 }
 
+// ---------------- 家长 / 学生模式 ----------------
+// 默认学生模式，每次启动都是学生模式（mode 不持久化）。
+// PIN 只存 SHA-256 哈希（settings.pinHash，本地保存、不进同步数据）；
+// 未改过 PIN 时用默认哈希校验。
+const DEFAULT_PIN_HASH = '13cb9841bce05f1fffaff35bbdbfb16d8c16ab801e31572321e2365ba6ab473a';
+let mode = 'student'; // 'student' | 'parent'
+const isParent = () => mode === 'parent';
+let idleTimer = null;
+const PARENT_IDLE_MS = 10 * 60 * 1000;
+
+async function sha256Hex(text) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('当前环境不支持 PIN 校验（需要安全上下文，如应用内或 localhost 打开）');
+  }
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function resetIdleTimer() {
+  clearTimeout(idleTimer);
+  if (!isParent()) return;
+  idleTimer = setTimeout(() => exitParentMode(true), PARENT_IDLE_MS);
+}
+
+function enterParentMode() {
+  mode = 'parent';
+  editing = false; adding = null; renaming = null;
+  resetIdleTimer();
+  render();
+  toast('已进入家长模式');
+}
+
+function exitParentMode(auto = false) {
+  if (!isParent()) return;
+  mode = 'student';
+  editing = false; adding = null; renaming = null;
+  clearTimeout(idleTimer);
+  $('#settings-modal').classList.add('hidden');
+  render();
+  toast(auto ? '家长模式闲置超时，已回到学生模式' : '已回到学生模式');
+}
+
+// 顶栏 / 底部按模式显隐（学生模式看不到编辑、设置、家长已看按钮）
+function renderMode() {
+  const parent = isParent();
+  $('#btn-edit').classList.toggle('hidden', !parent);
+  $('#btn-settings').classList.toggle('hidden', !parent);
+  $('#btn-mode').classList.toggle('hidden', parent);
+  $('#mode-badge').classList.toggle('hidden', !parent);
+  $('#btn-exit-parent').classList.toggle('hidden', !parent);
+  $('#btn-parent').classList.toggle('hidden', !parent);
+  $('#parent-status').classList.toggle('hidden', parent);
+  if (!parent && editing) editing = false;
+}
+
 // ---------------- 状态 ----------------
 let data = null;
-let settings = { webdavUrl: '', username: '', password: '', remoteDir: 'dailylist' };
+let settings = { webdavUrl: '', username: '', password: '', remoteDir: 'dailylist', pinHash: null };
 let collapsed = {}; // { [itemId|subId]: true }
 let viewDate = todayStr();
 let editing = false;
@@ -212,6 +267,10 @@ function renderProgress() {
     `<span class="score">今日得分 ${done}/${total} 项</span>`;
 }
 
+// 完成状态标签：已完成绿色 / 未完成橙色
+const statusTag = (done) =>
+  `<span class="status-tag ${done ? 'done' : 'todo'}">${done ? '已完成' : '未完成'}</span>`;
+
 function leafRow(leaf, kind, subId, readonly) {
   const isRenaming = renaming?.kind === kind && renaming?.id === leaf.id;
   const textHtml = isRenaming
@@ -222,7 +281,8 @@ function leafRow(leaf, kind, subId, readonly) {
       data-sub="${subId}" data-id="${leaf.id}" ${readonly ? 'disabled' : ''}>${leaf.done ? '✓' : ''}</button>
     ${textHtml}
     ${leaf.source === 'today' ? '<span class="today-tag">今天</span>' : ''}
-    ${readonly || leaf.source === 'mirror' ? '' : `
+    ${statusTag(leaf.done)}
+    ${readonly || !isParent() || leaf.source === 'mirror' ? '' : `
       <button class="icon-btn" data-action="rename-leaf" data-kind="${kind}" data-id="${leaf.id}" title="改名">✏️</button>
       <button class="icon-btn danger" data-action="delete-leaf" data-kind="${kind}"
         data-sub="${subId}" data-id="${leaf.id}" title="删除">✕</button>`}
@@ -264,14 +324,14 @@ function subBlock(item, sub, readonly) {
     } else if (sub.mirrorHomework) {
       leavesHtml = '<div class="empty-hint">还没有作业条目</div>';
     }
-    if (!readonly) {
+    if (!readonly && isParent()) {
       leavesHtml += isSubject
         ? addRow(sub.id, 'entry', '输入作业名字，留空自动编号，回车连续添加')
         : addRow(sub.id, 'detail', '输入名称，回车连续添加');
     }
   }
 
-  const addBtn = readonly ? '' : isSubject
+  const addBtn = readonly || !isParent() ? '' : isSubject
     ? `<button class="add-btn" style="background:${item.color}" data-action="start-add"
          data-sub="${sub.id}" data-type="entry">＋作业</button>`
     : sub.hasDetails
@@ -287,6 +347,7 @@ function subBlock(item, sub, readonly) {
       <span class="sub-text">${esc(sub.text)}${hint}</span>
       ${hasLeaves ? `<span class="mini-progress">${doneCount}/${leaves.length}${isSubject ? ' 条' : ''}</span>` : ''}
       ${foldable ? `<span class="fold-arrow ${isCollapsed ? 'collapsed' : ''}">▾</span>` : ''}
+      ${statusTag(sub.done)}
       ${addBtn}
     </div>
     ${leavesHtml}
@@ -309,6 +370,7 @@ function itemBlock(item, index, readonly) {
       ${item.done ? '<span class="done-mark">✅</span>' : ''}
       ${hasSubs ? `<span class="mini-progress">${doneSubs}/${item.subs.length}</span>
         <span class="fold-arrow ${isCollapsed ? 'collapsed' : ''}">▾</span>` : ''}
+      ${statusTag(item.done)}
       <span class="big-check">${item.done ? '✓' : ''}</span>
     </div>
     ${subsHtml}
@@ -337,6 +399,9 @@ function renderLists() {
   const reviewEl = $('#review-input');
   if (document.activeElement !== reviewEl) reviewEl.value = day.review ?? '';
   reviewEl.disabled = readonly;
+  // 自我评语只有学生能写，家长模式只读
+  reviewEl.readOnly = isParent() && !readonly;
+  reviewEl.placeholder = isParent() ? '自我评语（学生填写，家长只读）' : '今天表现怎么样？写一句吧';
 
   const parentBtn = $('#btn-parent');
   if (day.parentAt) {
@@ -348,6 +413,16 @@ function renderLists() {
     parentBtn.classList.remove('confirmed');
   }
   parentBtn.disabled = readonly;
+  // 学生模式只读显示家长确认状态
+  const parentStatus = $('#parent-status');
+  if (day.parentAt) {
+    const t = new Date(day.parentAt);
+    parentStatus.textContent = `家长已看 ✓ ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+    parentStatus.classList.add('confirmed');
+  } else {
+    parentStatus.textContent = '家长还没看';
+    parentStatus.classList.remove('confirmed');
+  }
 
   // 添加/改名输入框自动聚焦
   const addInput = document.querySelector('[data-add-input]');
@@ -357,6 +432,7 @@ function renderLists() {
 }
 
 function render() {
+  renderMode();
   renderHeader();
   $('#main-view').classList.toggle('hidden', editing);
   $('#edit-view').classList.toggle('hidden', !editing);
@@ -449,7 +525,13 @@ async function toggleItem(itemId) {
   });
 }
 
+const PARENT_ACTIONS = new Set([
+  'start-add', 'confirm-add', 'rename-leaf', 'delete-leaf',
+  'add-item', 'delete-item', 'add-sub', 'delete-sub', 'delete-fixed',
+]);
+
 async function handleAction(action, el) {
+  if (!isParent() && PARENT_ACTIONS.has(action)) return;
   const { item: itemId, sub: subId, id, kind, type } = el.dataset;
   switch (action) {
     case 'item-row':
@@ -583,6 +665,7 @@ async function handleAction(action, el) {
 }
 
 async function confirmAdd() {
+  if (!isParent()) return;
   const input = document.querySelector('[data-add-input]');
   if (!input || !adding) return;
   const text = input.value.trim();
@@ -612,6 +695,7 @@ async function confirmAdd() {
 }
 
 async function confirmRename() {
+  if (!isParent()) return;
   const input = document.querySelector('[data-rename-input]');
   if (!input || !renaming) return;
   const text = input.value.trim();
@@ -727,7 +811,7 @@ document.addEventListener('keydown', async (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); await confirmRename(); }
     if (e.key === 'Escape') { renaming = null; render(); }
   }
-  if (e.target.matches('[data-fixed-input]') && e.key === 'Enter' && !e.isComposing) {
+  if (isParent() && e.target.matches('[data-fixed-input]') && e.key === 'Enter' && !e.isComposing) {
     const text = e.target.value.trim();
     if (!text) return;
     const { item: itemId, sub: subId } = e.target.dataset;
@@ -741,7 +825,7 @@ document.addEventListener('keydown', async (e) => {
 
 document.addEventListener('change', async (e) => {
   const el = e.target.closest('[data-edit]');
-  if (!el) return;
+  if (!el || !isParent()) return;
   const { edit, item: itemId, sub: subId } = el.dataset;
   await mutate(() => {
     if (edit === 'item-text') {
@@ -774,7 +858,7 @@ reviewEl.addEventListener('compositionend', () => {
   reviewEl.dispatchEvent(new Event('input'));
 });
 reviewEl.addEventListener('input', () => {
-  if (composing || !isToday()) return;
+  if (composing || !isToday() || isParent()) return;
   clearTimeout(reviewTimer);
   reviewTimer = setTimeout(async () => {
     await mutate(() => {
@@ -787,7 +871,7 @@ reviewEl.addEventListener('input', () => {
 });
 
 $('#btn-parent').addEventListener('click', async () => {
-  if (!isToday()) return;
+  if (!isToday() || !isParent()) return;
   await mutate(() => {
     const day = viewDay();
     day.parentAt = day.parentAt ? null : Date.now();
@@ -808,15 +892,23 @@ $('#btn-calendar').addEventListener('click', () => {
 $('#cal-close').addEventListener('click', () => $('#calendar-modal').classList.add('hidden'));
 $('#cal-prev').addEventListener('click', () => { calCursor.setMonth(calCursor.getMonth() - 1); renderCalendar(); });
 $('#cal-next').addEventListener('click', () => { calCursor.setMonth(calCursor.getMonth() + 1); renderCalendar(); });
-$('#btn-edit').addEventListener('click', () => { editing = !editing; render(); });
+$('#btn-edit').addEventListener('click', () => {
+  if (!isParent()) return;
+  editing = !editing; render();
+});
 $('#btn-sync').addEventListener('click', async () => {
-  if (!settings.webdavUrl) { toast('先在设置里填写 WebDAV'); openSettings(); return; }
+  if (!settings.webdavUrl) {
+    if (isParent()) { toast('先在设置里填写 WebDAV'); openSettings(); }
+    else toast('同步还没配置，请家长在家长模式里设置');
+    return;
+  }
   try { await syncEngine.push(); toast('同步完成 ✓'); }
   catch (e) { toast('同步失败：' + (e?.message ?? String(e))); }
 });
 
 // 设置
 function openSettings() {
+  if (!isParent()) return;
   $('#set-url').value = settings.webdavUrl;
   $('#set-user').value = settings.username;
   $('#set-pass').value = settings.password;
@@ -826,6 +918,7 @@ function openSettings() {
 }
 async function saveSettingsFromForm() {
   settings = {
+    ...settings,
     webdavUrl: $('#set-url').value.trim(),
     username: $('#set-user').value.trim(),
     password: $('#set-pass').value,
@@ -885,5 +978,65 @@ $('#import-file').addEventListener('change', async (e) => {
   }
   e.target.value = '';
 });
+
+// ---------------- 家长 / 学生模式事件 ----------------
+function openPinModal() {
+  $('#pin-input').value = '';
+  $('#pin-error').textContent = '';
+  $('#pin-modal').classList.remove('hidden');
+  $('#pin-input').focus();
+}
+function closePinModal() {
+  $('#pin-modal').classList.add('hidden');
+}
+async function confirmPin() {
+  const input = $('#pin-input');
+  try {
+    const hash = await sha256Hex(input.value);
+    if (hash === (settings.pinHash ?? DEFAULT_PIN_HASH)) {
+      closePinModal();
+      enterParentMode();
+    } else {
+      $('#pin-error').textContent = 'PIN 不对，再试一次';
+      input.select();
+    }
+  } catch (e) {
+    $('#pin-error').textContent = e?.message ?? String(e);
+  }
+}
+$('#btn-mode').addEventListener('click', openPinModal);
+$('#btn-exit-parent').addEventListener('click', () => exitParentMode(false));
+$('#pin-confirm').addEventListener('click', confirmPin);
+$('#pin-cancel').addEventListener('click', closePinModal);
+$('#pin-close').addEventListener('click', closePinModal);
+$('#pin-input').addEventListener('keydown', async (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); await confirmPin(); }
+  if (e.key === 'Escape') closePinModal();
+});
+
+// 修改 PIN（家长模式设置内）
+$('#btn-change-pin').addEventListener('click', async () => {
+  if (!isParent()) return;
+  const status = $('#pin-change-status');
+  const pin1 = $('#set-pin1').value;
+  const pin2 = $('#set-pin2').value;
+  if (!pin1) { status.textContent = '新 PIN 不能为空'; status.className = 'error'; return; }
+  if (pin1 !== pin2) { status.textContent = '两次输入的新 PIN 不一致'; status.className = 'error'; return; }
+  try {
+    settings.pinHash = await sha256Hex(pin1);
+    await persist();
+    $('#set-pin1').value = '';
+    $('#set-pin2').value = '';
+    status.textContent = 'PIN 已修改 ✓ 下次进家长模式用新 PIN';
+    status.className = '';
+  } catch (e) {
+    status.textContent = e?.message ?? String(e);
+    status.className = 'error';
+  }
+});
+
+// 家长模式闲置计时：点击 / 按键重置
+document.addEventListener('click', resetIdleTimer);
+document.addEventListener('keydown', resetIdleTimer);
 
 init();
