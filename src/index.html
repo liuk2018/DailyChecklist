@@ -131,6 +131,13 @@
         </div>
         <p class="hint">导入会与当前数据合并（按时间戳取新），不会直接覆盖。</p>
         <hr />
+        <div class="edit-label">应用更新</div>
+        <div class="settings-actions">
+          <button id="btn-check-update" class="tool-btn">检查更新</button>
+        </div>
+        <div id="update-status"></div>
+        <p class="hint">启动时会自动检查新版；更新从 GitHub Releases 下载并校验签名，装完自动重启，数据保留。</p>
+        <hr />
         <div class="edit-label">修改家长模式 PIN</div>
         <label>新 PIN
           <input id="set-pin1" type="password" autocomplete="new-password" />
