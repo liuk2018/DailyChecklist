@@ -8,10 +8,16 @@
     {
       "allow": [
         {
-          "url": "http://**"
+          "url": "http://*/*"
         },
         {
-          "url": "https://**"
+          "url": "http://*:*/*"
+        },
+        {
+          "url": "https://*/*"
+        },
+        {
+          "url": "https://*:*/*"
         }
       ],
       "identifier": "http:default"
