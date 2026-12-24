@@ -50,8 +50,11 @@
     <nav id="toolbar">
       <button id="btn-sync" class="tool-btn" title="立即同步">⟳ 同步</button>
       <button id="btn-calendar" class="tool-btn">📅 日历</button>
-      <button id="btn-edit" class="tool-btn">✏️ 编辑</button>
-      <button id="btn-settings" class="tool-btn">⚙️ 设置</button>
+      <button id="btn-edit" class="tool-btn hidden">✏️ 编辑</button>
+      <button id="btn-settings" class="tool-btn hidden">⚙️ 设置</button>
+      <button id="btn-mode" class="tool-btn">🔒 家长模式</button>
+      <span id="mode-badge" class="mode-badge hidden">👨‍👩‍👧 家长模式</span>
+      <button id="btn-exit-parent" class="tool-btn hidden">退出</button>
     </nav>
   </header>
   <div id="sync-status"></div>
@@ -75,7 +78,8 @@
       <textarea id="review-input" rows="2" placeholder="今天表现怎么样？写一句吧"></textarea>
       <div class="bottom-row">
         <div id="stars-line"></div>
-        <button id="btn-parent"></button>
+        <span id="parent-status" class="parent-status hidden"></span>
+        <button id="btn-parent" class="hidden"></button>
       </div>
     </section>
   </main>
@@ -126,6 +130,38 @@
           </label>
         </div>
         <p class="hint">导入会与当前数据合并（按时间戳取新），不会直接覆盖。</p>
+        <hr />
+        <div class="edit-label">修改家长模式 PIN</div>
+        <label>新 PIN
+          <input id="set-pin1" type="password" autocomplete="new-password" />
+        </label>
+        <label>再输一次新 PIN
+          <input id="set-pin2" type="password" autocomplete="new-password" />
+        </label>
+        <div class="settings-actions">
+          <button id="btn-change-pin" class="tool-btn">修改 PIN</button>
+        </div>
+        <div id="pin-change-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="pin-modal" class="modal hidden">
+    <div class="modal-card pin-card" id="pin-card">
+      <div class="modal-head">
+        <span>🔒 输入家长 PIN</span>
+        <button id="pin-close" class="tool-btn">✕</button>
+      </div>
+      <div class="settings-body">
+        <label>PIN
+          <input id="pin-input" type="password" autocomplete="current-password"
+            placeholder="请输入 PIN 后回车" />
+        </label>
+        <div id="pin-error" class="pin-error"></div>
+        <div class="settings-actions">
+          <button id="pin-confirm" class="tool-btn primary">进入家长模式</button>
+          <button id="pin-cancel" class="tool-btn">取消</button>
+        </div>
       </div>
     </div>
   </div>
