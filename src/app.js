@@ -360,11 +360,12 @@ function subBlock(item, sub, readonly) {
 }
 
 function itemBlock(item, index, readonly) {
-  const hasSubs = item.subs.length > 0;
-  const doneSubs = item.subs.filter((s) => s.done).length;
+  const subs = item.subs.filter((s) => !s.deleted);
+  const hasSubs = subs.length > 0;
+  const doneSubs = subs.filter((s) => s.done).length;
   const isCollapsed = !!collapsed[item.id];
   const subsHtml = hasSubs && !isCollapsed
-    ? `<div class="subs">${item.subs.map((s) => subBlock(item, s, readonly)).join('')}</div>`
+    ? `<div class="subs">${subs.map((s) => subBlock(item, s, readonly)).join('')}</div>`
     : '';
   return `<div class="item-block">
     <div class="item-row ${item.done ? 'done' : ''} clickable" style="background:${item.bg}"
@@ -373,7 +374,7 @@ function itemBlock(item, index, readonly) {
       <span class="icon-circle" style="color:${item.color}">${esc(item.icon)}</span>
       <span class="item-text" style="color:${item.color}">${esc(item.text)}</span>
       ${item.done ? '<span class="done-mark">✅</span>' : ''}
-      ${hasSubs ? `<span class="mini-progress">${doneSubs}/${item.subs.length}</span>
+      ${hasSubs ? `<span class="mini-progress">${doneSubs}/${subs.length}</span>
         <span class="fold-arrow ${isCollapsed ? 'collapsed' : ''}">▾</span>` : ''}
       ${statusTag(item.done)}
       <span class="big-check">${item.done ? '✓' : ''}</span>
@@ -530,6 +531,35 @@ async function toggleItem(itemId) {
   });
 }
 
+
+// Tauri WebView 里原生 confirm/prompt 不可用（静默返回 false/null），用自绘弹窗替代
+function askConfirm(msg) {
+  return new Promise((resolve) => {
+    $('#confirm-title').textContent = '确认';
+    $('#confirm-msg').textContent = msg;
+    $('#confirm-input-wrap').classList.add('hidden');
+    $('#confirm-modal').classList.remove('hidden');
+    const done = (v) => { $('#confirm-modal').classList.add('hidden'); resolve(v); };
+    $('#confirm-ok').onclick = () => done(true);
+    $('#confirm-cancel').onclick = () => done(false);
+  });
+}
+function askPrompt(title, initial) {
+  return new Promise((resolve) => {
+    $('#confirm-title').textContent = title;
+    $('#confirm-msg').textContent = '';
+    $('#confirm-input-wrap').classList.remove('hidden');
+    const input = $('#confirm-input');
+    input.value = initial ?? '';
+    $('#confirm-modal').classList.remove('hidden');
+    input.focus(); input.select();
+    const done = (v) => { $('#confirm-modal').classList.add('hidden'); resolve(v); };
+    $('#confirm-ok').onclick = () => done(input.value);
+    $('#confirm-cancel').onclick = () => done(null);
+    input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) done(input.value); };
+  });
+}
+
 const PARENT_ACTIONS = new Set([
   'start-add', 'confirm-add', 'rename-leaf', 'delete-leaf',
   'add-item', 'delete-item', 'add-sub', 'delete-sub', 'delete-fixed',
@@ -606,7 +636,7 @@ async function handleAction(action, el) {
       break;
     }
     case 'delete-longterm': {
-      if (!confirm('删除这条长期作业？')) return;
+      if (!(await askConfirm('删除这条长期作业？'))) return;
       const e = (data.longTerm ?? []).find((x) => x.id === id);
       if (!e) return;
       await mutate(() => { e.deleted = true; e.updatedAt = Date.now(); });
@@ -634,6 +664,15 @@ async function handleAction(action, el) {
         day.interestClass.present = !day.interestClass.present;
         if (day.interestClass.present) day.interestClass.done = false;
         day.interestClass.updatedAt = Date.now();
+        if (!day.interestClass.present) {
+          // 留墓碑子项，防止同步合并时旧数据把写字班复活
+          const item1 = day.items?.find((i) => i.id === 'item-1');
+          if (item1 && !item1.subs.some((x) => x.id === 'sub-interest')) {
+            item1.subs.push({ id: 'sub-interest', text: '兴趣班', kind: 'check',
+              hasDetails: false, mirrorHomework: false, sort: 99, details: [],
+              entries: [], done: false, deleted: true, updatedAt: Date.now() });
+          }
+        }
         day.updatedAt = Date.now();
       });
       break;
@@ -649,7 +688,7 @@ async function handleAction(action, el) {
     }
     case 'rename-interest': {
       if (!isToday() || !isParent()) return;
-      const name = prompt('写字班名称', viewDay().interestClass.name);
+      const name = await askPrompt('写字班名称', viewDay().interestClass.name);
       if (!name?.trim()) return;
       await mutate(() => {
         viewDay().interestClass.name = name.trim();
@@ -666,7 +705,7 @@ async function handleAction(action, el) {
       break;
     }
     case 'delete-extra': {
-      if (!confirm('删除这一条？')) return;
+      if (!(await askConfirm('删除这一条？'))) return;
       const e = (viewDay().extras ?? []).find((x) => x.id === id);
       if (!e) return;
       await mutate(() => { e.deleted = true; e.updatedAt = Date.now(); viewDay().updatedAt = Date.now(); });
@@ -685,7 +724,7 @@ async function handleAction(action, el) {
       break;
     }
     case 'delete-leaf': {
-      if (!confirm('删除这一条？')) return;
+      if (!(await askConfirm('删除这一条？'))) return;
       const sub = [...viewDay().items.flatMap((i) => i.subs)].find((s) => s.id === subId);
       const leaf = (kind === 'entry' ? sub?.entries : sub?.details)?.find((l) => l.id === id);
       if (!leaf) return;
@@ -714,7 +753,7 @@ async function handleAction(action, el) {
     }
     case 'delete-item': {
       const item = findTemplateItem(itemId);
-      if (!confirm(`删除大项「${item?.text}」？今天起不再出现，历史记录保留。`)) return;
+      if (!(await askConfirm(`删除大项「${item?.text}」？今天起不再出现，历史记录保留。`))) return;
       await mutate(() => {
         data.template.items = data.template.items.filter((i) => i.id !== itemId);
         data.template.items.forEach((i, idx) => { i.sort = idx; });
@@ -736,7 +775,7 @@ async function handleAction(action, el) {
     }
     case 'delete-sub': {
       const sub = findTemplateSub(itemId, subId);
-      if (!confirm(`删除子项「${sub?.text}」？`)) return;
+      if (!(await askConfirm(`删除子项「${sub?.text}」？`))) return;
       await mutate(() => {
         const item = findTemplateItem(itemId);
         item.subs = item.subs.filter((s) => s.id !== subId);
@@ -947,7 +986,7 @@ function migrateData() {
   for (const day of Object.values(data.days ?? {})) {
     const item1 = day.items?.find((i) => i.id === 'item-1');
     const old = item1?.subs?.find((s) => s.id === 'sub-interest');
-    if (old) {
+    if (old && !old.deleted) {
       item1.subs = item1.subs.filter((s) => s.id !== 'sub-interest');
       // 家长已移除（interestClass 更新时间晚于旧子项）时不复活
       if (!day.interestClass?.present &&
@@ -1018,6 +1057,7 @@ async function init() {
 
 // ---------------- 更新日志 ----------------
 const CHANGELOG = [
+  ['v0.2.13', '2026-12-25', ['修复删除确认弹窗在应用内无效（今日额外删不掉）', '写字班删除留墓碑防同步复活']],
   ['v0.2.12', '2026-12-25', ['修复写字班/今日额外删除后被同步复活']],
   ['v0.2.11', '2026-12-25', ['写字班只显示不勾选']],
   ['v0.2.10', '2026-12-25', ['分区顺序：8 项清单 → 每周作业 → 写字班 → 今日额外', '长期作业改名每周作业']],
@@ -1058,7 +1098,7 @@ async function checkForUpdate(manual) {
     const { check } = await import('./vendor/plugin-updater.js');
     const update = await check();
     if (!update) { say('已是最新版本 ✓'); return; }
-    const ok = confirm(
+    const ok = await askConfirm(
       `发现新版 v${update.version}（当前 v${update.currentVersion}），现在更新吗？\n更新下载安装后应用会自动重启，数据保留。`);
     if (!ok) { say(`发现新版 v${update.version}，已取消更新`); return; }
     updating = true;
@@ -1237,7 +1277,7 @@ async function saveSettingsFromForm() {
 $('#btn-settings').addEventListener('click', openSettings);
 $('#btn-reset-today')?.addEventListener('click', async () => {
   if (!isParent()) return;
-  if (!confirm('把今日所有勾选重置为默认未完成？作业条目和额外项内容保留。')) return;
+  if (!(await askConfirm('把今日所有勾选重置为默认未完成？作业条目和额外项内容保留。'))) return;
   await mutate(() => {
     const now = Date.now();
     const day = ensureDay(data, todayStr());
