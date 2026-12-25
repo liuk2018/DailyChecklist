@@ -41,7 +41,7 @@
   },
   "identifier": "com.liukun.dailylist",
   "productName": "我的每日清单",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGRkRGRkI0MjgxRTQxQjgKUldTNFFSNG90UC85LzJHU1c4QkJVNlpMZDYyd1BQYUw1dnRGbFRhUE5NZENzdE80NXh0RnA5cEsK",
