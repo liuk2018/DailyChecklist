@@ -112,8 +112,9 @@ export function deriveDone(data) {
         }
         // 普通 check 子项：done 为手动值
       }
-      if ((item.subs ?? []).length > 0) {
-        item.done = item.subs.every((s) => s.done);
+      const activeSubs = (item.subs ?? []).filter((s) => !s.deleted);
+      if (activeSubs.length > 0) {
+        item.done = activeSubs.every((s) => s.done);
       }
     }
   }
