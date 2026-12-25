@@ -636,7 +636,6 @@ async function handleAction(action, el) {
       break;
     }
     case 'delete-longterm': {
-      if (!(await askConfirm('删除这条长期作业？'))) return;
       const e = (data.longTerm ?? []).find((x) => x.id === id);
       if (!e) return;
       await mutate(() => { e.deleted = true; e.updatedAt = Date.now(); });
@@ -705,7 +704,6 @@ async function handleAction(action, el) {
       break;
     }
     case 'delete-extra': {
-      if (!(await askConfirm('删除这一条？'))) return;
       const e = (viewDay().extras ?? []).find((x) => x.id === id);
       if (!e) return;
       await mutate(() => { e.deleted = true; e.updatedAt = Date.now(); viewDay().updatedAt = Date.now(); });
@@ -724,7 +722,6 @@ async function handleAction(action, el) {
       break;
     }
     case 'delete-leaf': {
-      if (!(await askConfirm('删除这一条？'))) return;
       const sub = [...viewDay().items.flatMap((i) => i.subs)].find((s) => s.id === subId);
       const leaf = (kind === 'entry' ? sub?.entries : sub?.details)?.find((l) => l.id === id);
       if (!leaf) return;
@@ -1057,6 +1054,7 @@ async function init() {
 
 // ---------------- 更新日志 ----------------
 const CHANGELOG = [
+  ['v0.2.14', '2026-12-25', ['今日额外/作业条目/每周作业删除改为直接删除，不再弹确认']],
   ['v0.2.13', '2026-12-25', ['修复删除确认弹窗在应用内无效（今日额外删不掉）', '写字班删除留墓碑防同步复活']],
   ['v0.2.12', '2026-12-25', ['修复写字班/今日额外删除后被同步复活']],
   ['v0.2.11', '2026-12-25', ['写字班只显示不勾选']],
