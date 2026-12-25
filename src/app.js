@@ -1009,6 +1009,28 @@ async function init() {
   if (inTauri) setTimeout(() => { checkForUpdate(false); }, 4000);
 }
 
+// ---------------- 更新日志 ----------------
+const CHANGELOG = [
+  ['v0.2.8', '2026-12-25', ['家长模式设置新增「更新日志」，可查看每版更新内容']],
+  ['v0.2.7', '2026-12-25', ['兴趣班改为独立「写字班」分区，与今日额外并列；家长可改名、增删']],
+  ['v0.2.6', '2026-12-25', ['今日额外只显示不勾选', '兴趣班家长可编辑增删', '设置新增重置今日勾选为默认未完成']],
+  ['v0.2.5', '2026-12-25', ['修复家长模式顶栏布局', '天气今/明两行并带提示（下雨带伞等）',
+    '周末第 1 项只有作业', '周一/周六新增兴趣班', '新增今日额外项（家长添加才显示）']],
+  ['v0.2.4', '2026-12-25', ['日历每天彩色圆环进度', '虎泉街今/明天气', '课表自动带书',
+    '长期作业单独分区（截止日期、逾期标红）']],
+  ['v0.2.3', '2026-12-25', ['修复自动更新 latest.json 生成，应用内更新打通']],
+  ['v0.2.2', '2026-12-25', ['修复 WebDAV 带端口地址同步', '更新源切换公开安装包仓库']],
+  ['v0.2.0', '2026-12-24', ['家长/学生模式（PIN）', '每行已完成/未完成标签', '自动更新']],
+  ['v0.1.0', '2026-12-24', ['Win/Mac 桌面版首发：8 项清单、子项作业、WebDAV 同步']],
+];
+function renderChangelog() {
+  $('#changelog-body').innerHTML = CHANGELOG.map(([v, date, items]) => `
+    <div class="changelog-entry">
+      <div class="changelog-head"><strong>${v}</strong><span>${date}</span></div>
+      <ul>${items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+    </div>`).join('');
+}
+
 // ---------------- 自动更新 ----------------
 // 更新源：GitHub Releases 的 latest.json（tauri.conf.json plugins.updater 配置），
 // 安装包带签名校验。浏览器调试环境跳过。
@@ -1222,6 +1244,13 @@ $('#btn-reset-today')?.addEventListener('click', async () => {
   });
   toast('今日已重置为默认未完成');
 });
+$('#btn-changelog')?.addEventListener('click', () => {
+  if (!isParent()) return;
+  renderChangelog();
+  $('#changelog-modal').classList.remove('hidden');
+});
+$('#changelog-close')?.addEventListener('click', () =>
+  $('#changelog-modal').classList.add('hidden'));
 $('#settings-close').addEventListener('click', async () => {
   await saveSettingsFromForm();
   $('#settings-modal').classList.add('hidden');
