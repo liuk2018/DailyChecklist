@@ -117,6 +117,11 @@ export function deriveDone(data) {
   return data;
 }
 
+// 长期作业：顶层列表按 id 合并，updatedAt 新者胜，deleted 墓碑保留
+export function mergeLongTerm(aList = [], bList = []) {
+  return mergeEntityList(aList, bList, mergeLeaf);
+}
+
 export function mergeData(local, remote) {
   if (!local) return deriveDone(clone(remote));
   if (!remote) return deriveDone(clone(local));
@@ -129,5 +134,6 @@ export function mergeData(local, remote) {
   for (const date of dates) {
     days[date] = mergeDay(local.days?.[date], remote.days?.[date]);
   }
-  return deriveDone({ version: 1, template, days });
+  const longTerm = mergeLongTerm(local.longTerm ?? [], remote.longTerm ?? []);
+  return deriveDone({ version: 1, template, days, longTerm });
 }
