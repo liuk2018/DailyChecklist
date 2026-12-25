@@ -7,10 +7,10 @@
   "private": true,
   "scripts": {
     "tauri": "tauri",
-    "test": "node --test tests/merge.test.mjs tests/sync.test.mjs"
+    "test": "node --test tests/merge.test.mjs tests/sync.test.mjs tests/features.test.mjs"
   },
   "type": "module",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "dependencies": {
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1"
