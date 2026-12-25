@@ -46,6 +46,7 @@
     <div class="title-wrap">
       <h1>我的每日清单</h1>
       <div id="date-line"></div>
+      <div id="weather-line" class="hidden"></div>
     </div>
     <nav id="toolbar">
       <button id="btn-sync" class="tool-btn" title="立即同步">⟳ 同步</button>
@@ -72,6 +73,10 @@
     <section id="done-section">
       <h2 class="section-title">已经完成的 🎉</h2>
       <div id="done-list"></div>
+    </section>
+    <section id="longterm-section" class="hidden">
+      <h2 class="section-title">长期作业 📌</h2>
+      <div id="longterm-list"></div>
     </section>
     <section id="bottom-card">
       <label class="review-label" for="review-input">自我评语</label>
@@ -130,6 +135,15 @@
           </label>
         </div>
         <p class="hint">导入会与当前数据合并（按时间戳取新），不会直接覆盖。</p>
+        <hr />
+        <div class="edit-label">天气位置（经纬度）</div>
+        <label>纬度
+          <input id="set-lat" type="text" placeholder="30.519" />
+        </label>
+        <label>经度
+          <input id="set-lon" type="text" placeholder="114.347" />
+        </label>
+        <p class="hint">默认武汉市洪山区虎泉街附近；天气显示在日期下方（今天/明天）。</p>
         <hr />
         <div class="edit-label">应用更新</div>
         <div class="settings-actions">
