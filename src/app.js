@@ -363,13 +363,9 @@ function itemBlock(item, index, readonly) {
   const hasSubs = item.subs.length > 0;
   const doneSubs = item.subs.filter((s) => s.done).length;
   const isCollapsed = !!collapsed[item.id];
-  const interestBtn = item.id === 'item-1' && isParent() && !readonly
-    ? `<div class="add-row"><button class="tool-btn" data-action="toggle-interest">${
-        item.subs.some((s) => s.id === 'sub-interest') ? '移除今日兴趣班' : '＋今日有兴趣班'}</button></div>`
-    : '';
   const subsHtml = hasSubs && !isCollapsed
-    ? `<div class="subs">${item.subs.map((s) => subBlock(item, s, readonly)).join('')}${interestBtn}</div>`
-    : interestBtn;
+    ? `<div class="subs">${item.subs.map((s) => subBlock(item, s, readonly)).join('')}</div>`
+    : '';
   return `<div class="item-block">
     <div class="item-row ${item.done ? 'done' : ''} clickable" style="background:${item.bg}"
       data-action="item-row" data-item="${item.id}">
@@ -446,7 +442,7 @@ function render() {
   $('#main-view').classList.toggle('hidden', editing);
   $('#edit-view').classList.toggle('hidden', !editing);
   if (editing) renderEdit();
-  else { renderProgress(); renderLists(); renderLongTerm(); renderExtras(); }
+  else { renderProgress(); renderLists(); renderLongTerm(); renderExtras(); renderInterest(); }
 }
 
 // ---------------- 编辑模式 ----------------
@@ -623,6 +619,19 @@ async function handleAction(action, el) {
       if (!due) { toast('请选择截止日期'); return; }
       await mutate(() => {
         data.longTerm = data.longTerm ?? [];
+  // 迁移：旧版兴趣班子项 → 独立写字班项
+  for (const [ds, day] of Object.entries(data.days ?? {})) {
+    const item1 = day.items?.find((i) => i.id === 'item-1');
+    const old = item1?.subs?.find((s) => s.id === 'sub-interest');
+    if (old) {
+      item1.subs = item1.subs.filter((s) => s.id !== 'sub-interest');
+      day.interestClass = day.interestClass ??
+        { present: true, name: '写字班', done: !!old.done, updatedAt: Date.now() };
+    }
+    if (!day.interestClass) {
+      day.interestClass = { present: false, name: '写字班', done: false, updatedAt: 0 };
+    }
+  }
         data.longTerm.push({ id: newId('lt'), subject: $('#lt-subject').value, text,
           assignedDate: todayStr(), dueDate: due, done: false,
           updatedAt: Date.now(), deleted: false });
@@ -632,12 +641,32 @@ async function handleAction(action, el) {
     case 'toggle-interest': {
       if (!isToday() || !isParent()) return;
       await mutate(() => {
-        const item = viewDay().items.find((i) => i.id === 'item-1');
-        const idx = item.subs.findIndex((s) => s.id === 'sub-interest');
-        if (idx >= 0) item.subs.splice(idx, 1);
-        else item.subs.push({ id: 'sub-interest', text: '兴趣班', kind: 'check',
-          hasDetails: false, mirrorHomework: false, sort: 3, details: [],
-          done: false, updatedAt: Date.now(), entries: [] });
+        const day = viewDay();
+        day.interestClass = day.interestClass ??
+          { present: false, name: '写字班', done: false, updatedAt: 0 };
+        day.interestClass.present = !day.interestClass.present;
+        if (day.interestClass.present) day.interestClass.done = false;
+        day.interestClass.updatedAt = Date.now();
+        day.updatedAt = Date.now();
+      });
+      break;
+    }
+    case 'toggle-interest-done': {
+      if (!isToday()) return;
+      await mutate(() => {
+        const ic = viewDay().interestClass;
+        ic.done = !ic.done; ic.updatedAt = Date.now();
+        viewDay().updatedAt = Date.now();
+      });
+      break;
+    }
+    case 'rename-interest': {
+      if (!isToday() || !isParent()) return;
+      const name = prompt('写字班名称', viewDay().interestClass.name);
+      if (!name?.trim()) return;
+      await mutate(() => {
+        viewDay().interestClass.name = name.trim();
+        viewDay().interestClass.updatedAt = Date.now();
         viewDay().updatedAt = Date.now();
       });
       break;
@@ -823,6 +852,32 @@ function renderLongTerm() {
       <button class="tool-btn primary" data-action="add-longterm">＋长期作业</button>
     </div>` : '';
   $('#longterm-list').innerHTML = (rows || '<div class="empty-hint">暂无长期作业</div>') + addForm;
+}
+
+// ---------------- 写字班 ----------------
+// 与今日额外并列的独立项：周一/周六默认有，家长可增删、改名，学生勾选
+function renderInterest() {
+  const day = viewDay();
+  const ic = day?.interestClass;
+  const section = $('#interest-section');
+  const showAdd = isParent() && isToday() && !ic?.present;
+  section.classList.toggle('hidden', !ic?.present && !showAdd);
+  if (section.classList.contains('hidden')) return;
+  if (!ic?.present) {
+    $('#interest-list').innerHTML = `<div class="add-row">
+      <button class="tool-btn" data-action="toggle-interest">＋今日有写字班</button></div>`;
+    return;
+  }
+  section.querySelector('.section-title').textContent = `${ic.name} ✍️`;
+  $('#interest-list').innerHTML = `<div class="leaf-row ${ic.done ? 'done' : ''}">
+      <button class="small-check" data-action="toggle-interest-done"
+        ${isToday() ? '' : 'disabled'}>${ic.done ? '✓' : ''}</button>
+      <span class="leaf-text">${esc(ic.name)}</span>
+      ${statusTag(ic.done)}
+      ${isParent() && isToday() ? `
+        <button class="icon-btn" data-action="rename-interest" title="改名">✏️</button>
+        <button class="icon-btn danger" data-action="toggle-interest" title="移除">✕</button>` : ''}
+    </div>`;
 }
 
 // ---------------- 今日额外项 ----------------
@@ -1162,6 +1217,7 @@ $('#btn-reset-today')?.addEventListener('click', async () => {
         }
       }
     }
+    if (day.interestClass) { day.interestClass.done = false; day.interestClass.updatedAt = now; }
     day.parentAt = null; day.parentUpdatedAt = now; day.updatedAt = now;
   });
   toast('今日已重置为默认未完成');
