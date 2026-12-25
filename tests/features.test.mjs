@@ -15,7 +15,7 @@ test('课表带书：周一英语、周二科学/道法/排箫、周三英语/�
   assert.deepEqual(bookDetails('2026-12-23'), ['语文书', '数学书', '英语书', '英语作业', '彩笔', '画本']);
   assert.deepEqual(bookDetails('2026-12-24'), ['语文书', '数学书', '道德与法治书', '排箫', '科学书']);
   assert.deepEqual(bookDetails('2026-12-25'), ['语文书', '数学书']);
-  assert.deepEqual(bookDetails('2026-12-26'), ['语文书', '数学书']); // 周六
+  assert.deepEqual(bookDetails('2026-12-26'), []); // 周六无书本子项
 });
 
 test('课表细节 id 确定性：两台设备同日生成一致', () => {
@@ -50,4 +50,28 @@ test('旧数据无 longTerm 字段：合并后补齐为空数组', () => {
   const old = emptyData(1000); delete old.longTerm;
   const m = mergeData(old, emptyData(1000));
   assert.deepEqual(m.longTerm, []);
+});
+
+test('周末第1项只有作业+兴趣班(周六)，周日只有作业，周一有兴趣班', () => {
+  const subs = (d) => makeDay(defaultTemplate(1000), d, 1000).items[0].subs.map((s) => s.text);
+  assert.deepEqual(subs('2026-12-26'), ['作业', '兴趣班']); // 周六
+  assert.deepEqual(subs('2026-12-27'), ['作业']); // 周日
+  assert.deepEqual(subs('2026-12-21'), ['书本', '作业', '文具', '兴趣班']); // 周一
+  assert.deepEqual(subs('2026-12-25'), ['书本', '作业', '文具']); // 周五
+  const mon = makeDay(defaultTemplate(1000), '2026-12-21', 1000);
+  assert.equal(mon.items[0].subs.find((s) => s.id === 'sub-interest').done, false);
+});
+
+test('今日额外项合并：双端不丢、勾选新者胜', () => {
+  const tpl = defaultTemplate(1000);
+  const dayA = makeDay(tpl, '2026-12-25', 1000);
+  dayA.extras = [{ id: 'extra-1', text: '玩会多邻国', done: true, updatedAt: 2000, deleted: false }];
+  const dayB = makeDay(tpl, '2026-12-25', 1000);
+  dayB.extras = [{ id: 'extra-1', text: '玩会多邻国', done: false, updatedAt: 1000, deleted: false },
+                 { id: 'extra-2', text: '看会电视', done: false, updatedAt: 1500, deleted: false }];
+  const m = mergeData({ version: 1, template: tpl, days: { '2026-12-25': dayA }, longTerm: [] },
+                      { version: 1, template: tpl, days: { '2026-12-25': dayB }, longTerm: [] });
+  const extras = m.days['2026-12-25'].extras;
+  assert.equal(extras.length, 2);
+  assert.equal(extras.find((e) => e.id === 'extra-1').done, true);
 });
