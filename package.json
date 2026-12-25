@@ -10,7 +10,7 @@
     "test": "node --test tests/merge.test.mjs tests/sync.test.mjs tests/features.test.mjs"
   },
   "type": "module",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "dependencies": {
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1"
