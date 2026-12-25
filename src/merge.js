@@ -87,6 +87,8 @@ function mergeDay(a, b) {
     parentUpdatedAt: parentWin.parentUpdatedAt ?? 0,
     items: mergeEntityList(a.items, b.items, mergeItem),
     extras: mergeEntityList(a.extras ?? [], b.extras ?? [], mergeLeaf),
+    interestClass: clone(newer(a.interestClass, b.interestClass) ??
+      { present: false, name: '写字班', done: false, updatedAt: 0 }),
   };
 }
 
