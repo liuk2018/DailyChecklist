@@ -1,6 +1,6 @@
 [package]
 name = "daily-checklist"
-version = "0.2.9"
+version = "0.2.10"
 description = "我的每日清单"
 edition = "2021"
 
