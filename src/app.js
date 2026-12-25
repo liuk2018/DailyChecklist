@@ -93,7 +93,9 @@ function renderMode() {
 
 // ---------------- 状态 ----------------
 let data = null;
-let settings = { webdavUrl: '', username: '', password: '', remoteDir: 'dailylist', pinHash: null };
+let settings = { webdavUrl: '', username: '', password: '', remoteDir: 'dailylist', pinHash: null,
+  weatherLat: '30.519', weatherLon: '114.347' }; // 默认武汉市洪山区虎泉街
+let weatherText = '';
 let collapsed = {}; // { [itemId|subId]: true }
 let viewDate = todayStr();
 let editing = false;
@@ -207,6 +209,9 @@ function renderHeader() {
   $('#date-line').textContent =
     `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${week}` +
     (isToday() ? ' · 今天' : '');
+  const wl = $('#weather-line');
+  wl.textContent = weatherText;
+  wl.classList.toggle('hidden', !weatherText || !isToday());
   $('#readonly-banner').classList.toggle('hidden', isToday());
   if (!isToday()) $('#readonly-text').textContent = `正在查看 ${viewDate} 的记录（只读）`;
   renderSyncStatus();
@@ -437,7 +442,7 @@ function render() {
   $('#main-view').classList.toggle('hidden', editing);
   $('#edit-view').classList.toggle('hidden', !editing);
   if (editing) renderEdit();
-  else { renderProgress(); renderLists(); }
+  else { renderProgress(); renderLists(); renderLongTerm(); }
 }
 
 // ---------------- 编辑模式 ----------------
@@ -528,6 +533,7 @@ async function toggleItem(itemId) {
 const PARENT_ACTIONS = new Set([
   'start-add', 'confirm-add', 'rename-leaf', 'delete-leaf',
   'add-item', 'delete-item', 'add-sub', 'delete-sub', 'delete-fixed',
+  'add-longterm', 'delete-longterm',
 ]);
 
 async function handleAction(action, el) {
@@ -592,6 +598,33 @@ async function handleAction(action, el) {
       renaming = { kind, id };
       render();
       break;
+    case 'toggle-longterm': {
+      if (!isToday()) return;
+      const e = (data.longTerm ?? []).find((x) => x.id === id);
+      if (!e) return;
+      await mutate(() => { e.done = !e.done; e.updatedAt = Date.now(); });
+      break;
+    }
+    case 'delete-longterm': {
+      if (!confirm('删除这条长期作业？')) return;
+      const e = (data.longTerm ?? []).find((x) => x.id === id);
+      if (!e) return;
+      await mutate(() => { e.deleted = true; e.updatedAt = Date.now(); });
+      break;
+    }
+    case 'add-longterm': {
+      const text = $('#lt-text').value.trim();
+      const due = $('#lt-due').value;
+      if (!text) { toast('先填写长期作业内容'); return; }
+      if (!due) { toast('请选择截止日期'); return; }
+      await mutate(() => {
+        data.longTerm = data.longTerm ?? [];
+        data.longTerm.push({ id: newId('lt'), subject: $('#lt-subject').value, text,
+          assignedDate: todayStr(), dueDate: due, done: false,
+          updatedAt: Date.now(), deleted: false });
+      });
+      break;
+    }
     case 'delete-leaf': {
       if (!confirm('删除这一条？')) return;
       const sub = [...viewDay().items.flatMap((i) => i.subs)].find((s) => s.id === subId);
@@ -713,6 +746,62 @@ async function confirmRename() {
   });
 }
 
+// ---------------- 长期作业 ----------------
+// 本周布置、过几天/下周交：单独分区，每天显示到截止日（逾期未完成继续显示并标红）
+function activeLongTerm() {
+  const today = todayStr();
+  return (data.longTerm ?? []).filter((e) => !e.deleted && e.assignedDate <= today &&
+    (!e.done || e.dueDate >= today));
+}
+function renderLongTerm() {
+  const list = activeLongTerm();
+  const section = $('#longterm-section');
+  const showAdd = isParent() && isToday();
+  section.classList.toggle('hidden', list.length === 0 && !showAdd);
+  if (section.classList.contains('hidden')) return;
+  const today = todayStr();
+  const rows = list.map((e) => {
+    const overdue = !e.done && e.dueDate < today;
+    const dueLabel = e.dueDate === today ? '今天交' : `${e.dueDate.slice(5)} 交`;
+    return `<div class="leaf-row ${e.done ? 'done' : ''}">
+      <button class="small-check" data-action="toggle-longterm" data-id="${e.id}"
+        ${isToday() ? '' : 'disabled'}>${e.done ? '✓' : ''}</button>
+      <span class="leaf-text">${esc(e.subject)}·${esc(e.text)}</span>
+      <span class="due-tag ${overdue ? 'overdue' : ''}">${overdue ? '已逾期 · ' : ''}${dueLabel}</span>
+      ${statusTag(e.done)}
+      ${isParent() && isToday() ? `<button class="icon-btn danger" data-action="delete-longterm"
+        data-id="${e.id}" title="删除">✕</button>` : ''}
+    </div>`;
+  }).join('');
+  const addForm = showAdd ? `<div class="add-row longterm-add">
+      <select id="lt-subject"><option>语文</option><option>数学</option><option>英语</option><option>其他</option></select>
+      <input id="lt-text" placeholder="长期作业内容" />
+      <input id="lt-due" type="date" />
+      <button class="tool-btn primary" data-action="add-longterm">＋长期作业</button>
+    </div>` : '';
+  $('#longterm-list').innerHTML = (rows || '<div class="empty-hint">暂无长期作业</div>') + addForm;
+}
+
+// ---------------- 天气（Open-Meteo，免费无密钥） ----------------
+const WEATHER_CODES = { 0:'晴',1:'晴间多云',2:'多云',3:'阴',45:'雾',48:'雾',51:'毛毛雨',53:'毛毛雨',
+  55:'毛毛雨',56:'冻雨',57:'冻雨',61:'小雨',63:'中雨',65:'大雨',66:'冻雨',67:'冻雨',71:'小雪',
+  73:'中雪',75:'大雪',77:'雪',80:'阵雨',81:'阵雨',82:'暴雨',85:'阵雪',86:'阵雪',95:'雷阵雨',96:'雷阵雨',99:'雷阵雨' };
+async function loadWeather() {
+  const lat = parseFloat(settings.weatherLat), lon = parseFloat(settings.weatherLon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=Asia%2FShanghai&forecast_days=2';
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const j = await res.json();
+    const fmt = (i) => `${WEATHER_CODES[j.daily.weather_code[i]] ?? ''} ` +
+      `${Math.round(j.daily.temperature_2m_min[i])}~${Math.round(j.daily.temperature_2m_max[i])}°C`;
+    weatherText = `🌤️ 今天 ${fmt(0)} · 明天 ${fmt(1)}`;
+    renderHeader();
+  } catch { /* 离线或接口失败：不显示，不打扰 */ }
+}
+
 // ---------------- 日历 ----------------
 function renderCalendar() {
   const y = calCursor.getFullYear(), m = calCursor.getMonth();
@@ -726,8 +815,12 @@ function renderCalendar() {
     const ds = todayStr(new Date(y, m, d));
     const p = dayProgress(data.days[ds]);
     const full = p.total > 0 && p.done === p.total;
+    const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+    const ringColor = !p.total ? '#E0E0E0' : full ? '#43A047' : pct > 0 ? '#FB8C00' : '#BDBDBD';
     html += `<button class="cal-day ${ds === todayStr() ? 'today' : ''} ${full ? 'full' : ''}"
-      data-cal-day="${ds}">${d}
+      data-cal-day="${ds}">
+      <span class="cal-ring" style="background:conic-gradient(from -90deg, ${ringColor} ${pct}%, #EFEBE9 ${pct}%)">
+        <span class="cal-ring-inner">${d}</span></span>
       <span class="cal-prog">${p.total ? `${p.done}/${p.total}` : '·'}</span></button>`;
   }
   $('#cal-grid').innerHTML = html;
@@ -770,6 +863,7 @@ async function init() {
     await kvSet('initialized', true);
   }
   settings = { ...settings, ...(await kvGet('settings') ?? {}) };
+  data.longTerm = data.longTerm ?? [];
   collapsed = (await kvGet('collapsed')) ?? {};
   ensureDay(data, todayStr());
   refreshMirror(data.days[todayStr()]);
@@ -779,6 +873,7 @@ async function init() {
   await persist();
   setupSync();
   render();
+  loadWeather();
   if (settings.webdavUrl) syncEngine.pull().catch(() => {});
   // 启动后延迟检查更新（仅 Tauri 环境，失败静默，不打扰使用）
   if (inTauri) setTimeout(() => { checkForUpdate(false); }, 4000);
@@ -957,6 +1052,8 @@ function openSettings() {
   $('#set-user').value = settings.username;
   $('#set-pass').value = settings.password;
   $('#set-dir').value = settings.remoteDir;
+  $('#set-lat').value = settings.weatherLat ?? '';
+  $('#set-lon').value = settings.weatherLon ?? '';
   renderSyncStatus();
   $('#settings-modal').classList.remove('hidden');
 }
@@ -967,7 +1064,10 @@ async function saveSettingsFromForm() {
     username: $('#set-user').value.trim(),
     password: $('#set-pass').value,
     remoteDir: $('#set-dir').value.trim() || 'dailylist',
+    weatherLat: $('#set-lat').value.trim() || '30.519',
+    weatherLon: $('#set-lon').value.trim() || '114.347',
   };
+  loadWeather();
   await persist();
   renderSyncStatus();
 }
