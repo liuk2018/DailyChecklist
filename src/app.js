@@ -619,19 +619,6 @@ async function handleAction(action, el) {
       if (!due) { toast('请选择截止日期'); return; }
       await mutate(() => {
         data.longTerm = data.longTerm ?? [];
-  // 迁移：旧版兴趣班子项 → 独立写字班项
-  for (const [ds, day] of Object.entries(data.days ?? {})) {
-    const item1 = day.items?.find((i) => i.id === 'item-1');
-    const old = item1?.subs?.find((s) => s.id === 'sub-interest');
-    if (old) {
-      item1.subs = item1.subs.filter((s) => s.id !== 'sub-interest');
-      day.interestClass = day.interestClass ??
-        { present: true, name: '写字班', done: !!old.done, updatedAt: Date.now() };
-    }
-    if (!day.interestClass) {
-      day.interestClass = { present: false, name: '写字班', done: false, updatedAt: 0 };
-    }
-  }
         data.longTerm.push({ id: newId('lt'), subject: $('#lt-subject').value, text,
           assignedDate: todayStr(), dueDate: due, done: false,
           updatedAt: Date.now(), deleted: false });
@@ -956,6 +943,24 @@ function renderCalendar() {
   $('#cal-grid').innerHTML = html;
 }
 
+// 迁移：旧版兴趣班子项 → 独立写字班项（启动与每次同步合并后都执行，防远程旧数据带回）
+function migrateData() {
+  data.longTerm = data.longTerm ?? [];
+  for (const day of Object.values(data.days ?? {})) {
+    const item1 = day.items?.find((i) => i.id === 'item-1');
+    const old = item1?.subs?.find((s) => s.id === 'sub-interest');
+    if (old) {
+      item1.subs = item1.subs.filter((s) => s.id !== 'sub-interest');
+      if (!day.interestClass?.present) {
+        day.interestClass = { present: true, name: '写字班', done: !!old.done, updatedAt: Date.now() };
+      }
+    }
+    if (!day.interestClass) {
+      day.interestClass = { present: false, name: '写字班', done: false, updatedAt: 0 };
+    }
+  }
+}
+
 // ---------------- 同步装配 ----------------
 function setupSync() {
   syncEngine = createSyncEngine({
@@ -963,6 +968,7 @@ function setupSync() {
     getLocal: () => data,
     setLocal: async (merged) => {
       data = merged;
+      migrateData();
       ensureDay(data, todayStr());
       refreshMirror(data.days[todayStr()]);
       deriveDone(data);
@@ -993,7 +999,7 @@ async function init() {
     await kvSet('initialized', true);
   }
   settings = { ...settings, ...(await kvGet('settings') ?? {}) };
-  data.longTerm = data.longTerm ?? [];
+  migrateData();
   collapsed = (await kvGet('collapsed')) ?? {};
   ensureDay(data, todayStr());
   refreshMirror(data.days[todayStr()]);
@@ -1011,6 +1017,8 @@ async function init() {
 
 // ---------------- 更新日志 ----------------
 const CHANGELOG = [
+  ['v0.2.10', '2026-12-25', ['分区顺序：8 项清单 → 每周作业 → 写字班 → 今日额外', '长期作业改名每周作业']],
+  ['v0.2.9', '2026-12-25', ['修复写字班迁移：旧兴趣班子项同步后仍残留第 1 项的问题']],
   ['v0.2.8', '2026-12-25', ['家长模式设置新增「更新日志」，可查看每版更新内容']],
   ['v0.2.7', '2026-12-25', ['兴趣班改为独立「写字班」分区，与今日额外并列；家长可改名、增删']],
   ['v0.2.6', '2026-12-25', ['今日额外只显示不勾选', '兴趣班家长可编辑增删', '设置新增重置今日勾选为默认未完成']],
