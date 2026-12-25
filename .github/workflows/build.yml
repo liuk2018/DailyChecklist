@@ -60,6 +60,7 @@ jobs:
           owner: liuk2018
           repo: DailyChecklist-releases
           releaseCommitish: main
+          assetNamePattern: 'DailyChecklist_[version]_[arch][ext]'
           tagName: v__VERSION__
           releaseName: 我的每日清单 v__VERSION__
           releaseDraft: false
