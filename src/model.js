@@ -106,10 +106,6 @@ export function daySubsFor(item, dateStr) {
   if (item.id === 'item-1' && (wd === 0 || wd === 6)) {
     subs = subs.filter((s) => s.id === 'sub-1-2');
   }
-  if (item.id === 'item-1' && (wd === 1 || wd === 6)) {
-    subs = [...subs, { id: 'sub-interest', text: '兴趣班', kind: 'check',
-      hasDetails: false, mirrorHomework: false, sort: 3, details: [] }];
-  }
   return subs;
 }
 
@@ -122,6 +118,9 @@ export function makeDay(template, dateStr = todayStr(), now = Date.now()) {
     parentAt: null,
     parentUpdatedAt: 0,
     extras: [],
+    // 写字班（原兴趣班）：与今日额外并列的独立项，周一/周六默认有，家长可改名/增删
+    interestClass: { present: [1, 6].includes(new Date(dateStr + 'T00:00:00').getDay()),
+      name: '写字班', done: false, updatedAt: now },
     items: template.items.map((item) => ({
       ...structuredClone(item),
       done: false,
