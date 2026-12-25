@@ -856,11 +856,9 @@ function renderInterest() {
     return;
   }
   section.querySelector('.section-title').textContent = `${ic.name} ✍️`;
-  $('#interest-list').innerHTML = `<div class="leaf-row ${ic.done ? 'done' : ''}">
-      <button class="small-check" data-action="toggle-interest-done"
-        ${isToday() ? '' : 'disabled'}>${ic.done ? '✓' : ''}</button>
+  $('#interest-list').innerHTML = `<div class="leaf-row">
+      <span class="extra-mark">✍️</span>
       <span class="leaf-text">${esc(ic.name)}</span>
-      ${statusTag(ic.done)}
       ${isParent() && isToday() ? `
         <button class="icon-btn" data-action="rename-interest" title="改名">✏️</button>
         <button class="icon-btn danger" data-action="toggle-interest" title="移除">✕</button>` : ''}
@@ -1017,6 +1015,7 @@ async function init() {
 
 // ---------------- 更新日志 ----------------
 const CHANGELOG = [
+  ['v0.2.11', '2026-12-25', ['写字班只显示不勾选']],
   ['v0.2.10', '2026-12-25', ['分区顺序：8 项清单 → 每周作业 → 写字班 → 今日额外', '长期作业改名每周作业']],
   ['v0.2.9', '2026-12-25', ['修复写字班迁移：旧兴趣班子项同步后仍残留第 1 项的问题']],
   ['v0.2.8', '2026-12-25', ['家长模式设置新增「更新日志」，可查看每版更新内容']],
