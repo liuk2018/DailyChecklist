@@ -98,6 +98,21 @@ export function importEntryId(dateStr, subId, text) {
   return `entry-import-${h.toString(36)}`;
 }
 
+// 当天子项规则：第 1 项周末只保留「作业」（无书本/文具）；
+// 周一、周六加「兴趣班」子项（默认未完成，手动勾选）。
+export function daySubsFor(item, dateStr) {
+  const wd = new Date(dateStr + 'T00:00:00').getDay();
+  let subs = item.subs;
+  if (item.id === 'item-1' && (wd === 0 || wd === 6)) {
+    subs = subs.filter((s) => s.id === 'sub-1-2');
+  }
+  if (item.id === 'item-1' && (wd === 1 || wd === 6)) {
+    subs = [...subs, { id: 'sub-interest', text: '兴趣班', kind: 'check',
+      hasDetails: false, mirrorHomework: false, sort: 3, details: [] }];
+  }
+  return subs;
+}
+
 // 由模板生成某天的快照（固定细节每天出现、未勾；作业条目为空）
 export function makeDay(template, dateStr = todayStr(), now = Date.now()) {
   return {
@@ -106,11 +121,12 @@ export function makeDay(template, dateStr = todayStr(), now = Date.now()) {
     reviewUpdatedAt: 0,
     parentAt: null,
     parentUpdatedAt: 0,
+    extras: [],
     items: template.items.map((item) => ({
       ...structuredClone(item),
       done: false,
       updatedAt: now,
-      subs: item.subs.map((s) => ({
+      subs: daySubsFor(item, dateStr).map((s) => ({
         ...structuredClone(s),
         done: false,
         updatedAt: now,
@@ -132,7 +148,7 @@ export function makeDay(template, dateStr = todayStr(), now = Date.now()) {
 
 // 模板改动后同步到「今天」的快照：结构以模板为准，勾选/条目状态按 id 保留。
 // 历史日期不调用此函数，快照不变。
-export function syncDayWithTemplate(day, template, now = Date.now()) {
+export function syncDayWithTemplate(day, template, dateStr = todayStr(), now = Date.now()) {
   const oldItems = new Map(day.items.map((i) => [i.id, i]));
   day.items = template.items.map((tItem) => {
     const old = oldItems.get(tItem.id);
@@ -141,7 +157,7 @@ export function syncDayWithTemplate(day, template, now = Date.now()) {
       ...structuredClone(tItem),
       done: old?.done ?? false,
       updatedAt: old?.updatedAt ?? now,
-      subs: tItem.subs.map((tSub) => {
+      subs: daySubsFor(tItem, dateStr).map((tSub) => {
         const oldSub = oldSubs.get(tSub.id);
         const oldDetails = new Map((oldSub?.details ?? []).map((d) => [d.id, d]));
         const fixed = tSub.details.map((d) => {
