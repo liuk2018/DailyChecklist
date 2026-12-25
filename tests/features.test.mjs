@@ -52,14 +52,28 @@ test('旧数据无 longTerm 字段：合并后补齐为空数组', () => {
   assert.deepEqual(m.longTerm, []);
 });
 
-test('周末第1项只有作业+兴趣班(周六)，周日只有作业，周一有兴趣班', () => {
+test('周末第1项只有作业；写字班独立项周一/周六默认有', () => {
   const subs = (d) => makeDay(defaultTemplate(1000), d, 1000).items[0].subs.map((s) => s.text);
-  assert.deepEqual(subs('2026-12-26'), ['作业', '兴趣班']); // 周六
+  assert.deepEqual(subs('2026-12-26'), ['作业']); // 周六
   assert.deepEqual(subs('2026-12-27'), ['作业']); // 周日
-  assert.deepEqual(subs('2026-12-21'), ['书本', '作业', '文具', '兴趣班']); // 周一
-  assert.deepEqual(subs('2026-12-25'), ['书本', '作业', '文具']); // 周五
-  const mon = makeDay(defaultTemplate(1000), '2026-12-21', 1000);
-  assert.equal(mon.items[0].subs.find((s) => s.id === 'sub-interest').done, false);
+  assert.deepEqual(subs('2026-12-21'), ['书本', '作业', '文具']); // 周一
+  const ic = (d) => makeDay(defaultTemplate(1000), d, 1000).interestClass;
+  assert.equal(ic('2026-12-21').present, true);  // 周一
+  assert.equal(ic('2026-12-26').present, true);  // 周六
+  assert.equal(ic('2026-12-25').present, false); // 周五
+  assert.equal(ic('2026-12-21').name, '写字班');
+  assert.equal(ic('2026-12-21').done, false);
+});
+
+test('写字班合并：改名/勾选按 updatedAt 新者胜', () => {
+  const tpl = defaultTemplate(1000);
+  const dayA = makeDay(tpl, '2026-12-21', 1000);
+  dayA.interestClass = { present: true, name: '书法班', done: true, updatedAt: 2000 };
+  const dayB = makeDay(tpl, '2026-12-21', 1000);
+  const m = mergeData({ version: 1, template: tpl, days: { '2026-12-21': dayA }, longTerm: [] },
+                      { version: 1, template: tpl, days: { '2026-12-21': dayB }, longTerm: [] });
+  assert.equal(m.days['2026-12-21'].interestClass.name, '书法班');
+  assert.equal(m.days['2026-12-21'].interestClass.done, true);
 });
 
 test('今日额外项合并：双端不丢、勾选新者胜', () => {
