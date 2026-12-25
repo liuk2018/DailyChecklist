@@ -59,6 +59,7 @@ jobs:
         with:
           owner: liuk2018
           repo: DailyChecklist-releases
+          releaseCommitish: main
           tagName: v__VERSION__
           releaseName: 我的每日清单 v__VERSION__
           releaseDraft: false
