@@ -363,9 +363,13 @@ function itemBlock(item, index, readonly) {
   const hasSubs = item.subs.length > 0;
   const doneSubs = item.subs.filter((s) => s.done).length;
   const isCollapsed = !!collapsed[item.id];
-  const subsHtml = hasSubs && !isCollapsed
-    ? `<div class="subs">${item.subs.map((s) => subBlock(item, s, readonly)).join('')}</div>`
+  const interestBtn = item.id === 'item-1' && isParent() && !readonly
+    ? `<div class="add-row"><button class="tool-btn" data-action="toggle-interest">${
+        item.subs.some((s) => s.id === 'sub-interest') ? '移除今日兴趣班' : '＋今日有兴趣班'}</button></div>`
     : '';
+  const subsHtml = hasSubs && !isCollapsed
+    ? `<div class="subs">${item.subs.map((s) => subBlock(item, s, readonly)).join('')}${interestBtn}</div>`
+    : interestBtn;
   return `<div class="item-block">
     <div class="item-row ${item.done ? 'done' : ''} clickable" style="background:${item.bg}"
       data-action="item-row" data-item="${item.id}">
@@ -625,6 +629,19 @@ async function handleAction(action, el) {
       });
       break;
     }
+    case 'toggle-interest': {
+      if (!isToday() || !isParent()) return;
+      await mutate(() => {
+        const item = viewDay().items.find((i) => i.id === 'item-1');
+        const idx = item.subs.findIndex((s) => s.id === 'sub-interest');
+        if (idx >= 0) item.subs.splice(idx, 1);
+        else item.subs.push({ id: 'sub-interest', text: '兴趣班', kind: 'check',
+          hasDetails: false, mirrorHomework: false, sort: 3, details: [],
+          done: false, updatedAt: Date.now(), entries: [] });
+        viewDay().updatedAt = Date.now();
+      });
+      break;
+    }
     case 'toggle-extra': {
       if (!isToday()) return;
       const e = (viewDay().extras ?? []).find((x) => x.id === id);
@@ -817,11 +834,9 @@ function renderExtras() {
   const showAdd = isParent() && isToday();
   section.classList.toggle('hidden', extras.length === 0 && !showAdd);
   if (section.classList.contains('hidden')) return;
-  const rows = extras.map((e) => `<div class="leaf-row ${e.done ? 'done' : ''}">
-      <button class="small-check" data-action="toggle-extra" data-id="${e.id}"
-        ${isToday() ? '' : 'disabled'}>${e.done ? '✓' : ''}</button>
+  const rows = extras.map((e) => `<div class="leaf-row">
+      <span class="extra-mark">✨</span>
       <span class="leaf-text">${esc(e.text)}</span>
-      ${statusTag(e.done)}
       ${isParent() && isToday() ? `<button class="icon-btn danger" data-action="delete-extra"
         data-id="${e.id}" title="删除">✕</button>` : ''}
     </div>`).join('');
@@ -1132,6 +1147,25 @@ async function saveSettingsFromForm() {
   renderSyncStatus();
 }
 $('#btn-settings').addEventListener('click', openSettings);
+$('#btn-reset-today')?.addEventListener('click', async () => {
+  if (!isParent()) return;
+  if (!confirm('把今日所有勾选重置为默认未完成？作业条目和额外项内容保留。')) return;
+  await mutate(() => {
+    const now = Date.now();
+    const day = ensureDay(data, todayStr());
+    for (const item of day.items) {
+      item.done = false; item.updatedAt = now;
+      for (const sub of item.subs) {
+        sub.done = false; sub.updatedAt = now;
+        for (const leaf of [...(sub.entries ?? []), ...(sub.details ?? [])]) {
+          leaf.done = false; leaf.updatedAt = now;
+        }
+      }
+    }
+    day.parentAt = null; day.parentUpdatedAt = now; day.updatedAt = now;
+  });
+  toast('今日已重置为默认未完成');
+});
 $('#settings-close').addEventListener('click', async () => {
   await saveSettingsFromForm();
   $('#settings-modal').classList.add('hidden');
