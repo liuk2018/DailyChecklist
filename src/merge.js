@@ -86,6 +86,7 @@ function mergeDay(a, b) {
     parentAt: parentWin.parentAt ?? null,
     parentUpdatedAt: parentWin.parentUpdatedAt ?? 0,
     items: mergeEntityList(a.items, b.items, mergeItem),
+    extras: mergeEntityList(a.extras ?? [], b.extras ?? [], mergeLeaf),
   };
 }
 
