@@ -210,7 +210,7 @@ function renderHeader() {
     `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${week}` +
     (isToday() ? ' · 今天' : '');
   const wl = $('#weather-line');
-  wl.textContent = weatherText;
+  wl.innerHTML = weatherText.split('\n').map(esc).join('<br>');
   wl.classList.toggle('hidden', !weatherText || !isToday());
   $('#readonly-banner').classList.toggle('hidden', isToday());
   if (!isToday()) $('#readonly-text').textContent = `正在查看 ${viewDate} 的记录（只读）`;
@@ -442,7 +442,7 @@ function render() {
   $('#main-view').classList.toggle('hidden', editing);
   $('#edit-view').classList.toggle('hidden', !editing);
   if (editing) renderEdit();
-  else { renderProgress(); renderLists(); renderLongTerm(); }
+  else { renderProgress(); renderLists(); renderLongTerm(); renderExtras(); }
 }
 
 // ---------------- 编辑模式 ----------------
@@ -500,7 +500,7 @@ function renderEdit() {
 function templateChanged() {
   data.template.updatedAt = Date.now();
   const today = ensureDay(data, todayStr());
-  syncDayWithTemplate(today, data.template);
+  syncDayWithTemplate(today, data.template, todayStr());
   refreshMirror(today);
 }
 
@@ -533,7 +533,7 @@ async function toggleItem(itemId) {
 const PARENT_ACTIONS = new Set([
   'start-add', 'confirm-add', 'rename-leaf', 'delete-leaf',
   'add-item', 'delete-item', 'add-sub', 'delete-sub', 'delete-fixed',
-  'add-longterm', 'delete-longterm',
+  'add-longterm', 'delete-longterm', 'add-extra', 'delete-extra',
 ]);
 
 async function handleAction(action, el) {
@@ -622,6 +622,32 @@ async function handleAction(action, el) {
         data.longTerm.push({ id: newId('lt'), subject: $('#lt-subject').value, text,
           assignedDate: todayStr(), dueDate: due, done: false,
           updatedAt: Date.now(), deleted: false });
+      });
+      break;
+    }
+    case 'toggle-extra': {
+      if (!isToday()) return;
+      const e = (viewDay().extras ?? []).find((x) => x.id === id);
+      if (!e) return;
+      await mutate(() => { e.done = !e.done; e.updatedAt = Date.now(); viewDay().updatedAt = Date.now(); });
+      break;
+    }
+    case 'delete-extra': {
+      if (!confirm('删除这一条？')) return;
+      const e = (viewDay().extras ?? []).find((x) => x.id === id);
+      if (!e) return;
+      await mutate(() => { e.deleted = true; e.updatedAt = Date.now(); viewDay().updatedAt = Date.now(); });
+      break;
+    }
+    case 'add-extra': {
+      const text = $('#extra-text').value.trim();
+      if (!text) { toast('先填写额外项内容'); return; }
+      await mutate(() => {
+        const day = viewDay();
+        day.extras = day.extras ?? [];
+        day.extras.push({ id: newId('extra'), text, done: false,
+          updatedAt: Date.now(), deleted: false });
+        day.updatedAt = Date.now();
       });
       break;
     }
@@ -782,6 +808,30 @@ function renderLongTerm() {
   $('#longterm-list').innerHTML = (rows || '<div class="empty-hint">暂无长期作业</div>') + addForm;
 }
 
+// ---------------- 今日额外项 ----------------
+// 默认空白不显示；家长添加后才出现，学生勾选，次日不带 over
+function renderExtras() {
+  const day = viewDay();
+  const extras = (day?.extras ?? []).filter((e) => !e.deleted);
+  const section = $('#extras-section');
+  const showAdd = isParent() && isToday();
+  section.classList.toggle('hidden', extras.length === 0 && !showAdd);
+  if (section.classList.contains('hidden')) return;
+  const rows = extras.map((e) => `<div class="leaf-row ${e.done ? 'done' : ''}">
+      <button class="small-check" data-action="toggle-extra" data-id="${e.id}"
+        ${isToday() ? '' : 'disabled'}>${e.done ? '✓' : ''}</button>
+      <span class="leaf-text">${esc(e.text)}</span>
+      ${statusTag(e.done)}
+      ${isParent() && isToday() ? `<button class="icon-btn danger" data-action="delete-extra"
+        data-id="${e.id}" title="删除">✕</button>` : ''}
+    </div>`).join('');
+  const addForm = showAdd ? `<div class="add-row">
+      <input id="extra-text" placeholder="今日额外项，如：玩会多邻国、看会电视" />
+      <button class="tool-btn primary" data-action="add-extra">＋添加</button>
+    </div>` : '';
+  $('#extras-list').innerHTML = rows + addForm;
+}
+
 // ---------------- 天气（Open-Meteo，免费无密钥） ----------------
 const WEATHER_CODES = { 0:'晴',1:'晴间多云',2:'多云',3:'阴',45:'雾',48:'雾',51:'毛毛雨',53:'毛毛雨',
   55:'毛毛雨',56:'冻雨',57:'冻雨',61:'小雨',63:'中雨',65:'大雨',66:'冻雨',67:'冻雨',71:'小雪',
@@ -797,7 +847,17 @@ async function loadWeather() {
     const j = await res.json();
     const fmt = (i) => `${WEATHER_CODES[j.daily.weather_code[i]] ?? ''} ` +
       `${Math.round(j.daily.temperature_2m_min[i])}~${Math.round(j.daily.temperature_2m_max[i])}°C`;
-    weatherText = `🌤️ 今天 ${fmt(0)} · 明天 ${fmt(1)}`;
+    const tip = (i) => {
+      const code = j.daily.weather_code[i];
+      const tmin = j.daily.temperature_2m_min[i], tmax = j.daily.temperature_2m_max[i];
+      if ([51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99].includes(code)) return '，记得带雨伞或雨衣 ☔';
+      if ([71,73,75,77,85,86].includes(code)) return '，下雪路滑注意安全 ❄️';
+      if (tmin <= 0) return '，注意保暖 🧣';
+      if (tmax >= 32) return '，注意防暑多喝水 💧';
+      if (code === 0 || code === 1) return '，适合户外活动 ☀️';
+      return '';
+    };
+    weatherText = `🌤️ 今天 ${fmt(0)}${tip(0)}\n🌤️ 明天 ${fmt(1)}${tip(1)}`;
     renderHeader();
   } catch { /* 离线或接口失败：不显示，不打扰 */ }
 }
