@@ -9,17 +9,18 @@ body {
 #app { max-width: 880px; margin: 0 auto; padding: 16px 20px 40px; }
 
 /* ---------- 顶栏 ---------- */
-#topbar { display: flex; align-items: center; gap: 14px; position: relative; }
+#topbar { display: flex; align-items: center; gap: 14px; position: relative; flex-wrap: wrap; }
 .deco { position: relative; width: 190px; height: 92px; flex: none; }
 .deco .rainbow { position: absolute; left: 0; bottom: 0; width: 170px; }
 .deco .sun { position: absolute; right: -6px; top: -4px; width: 62px; height: 62px; }
 .deco .star { position: absolute; color: #FFCA28; font-size: 16px; }
 .deco .s1 { left: 6px; top: 2px; } .deco .s2 { left: 66px; top: -6px; font-size: 20px; }
 .deco .s3 { right: 58px; top: 8px; font-size: 13px; }
-.title-wrap { flex: 1; }
-h1 { margin: 0; font-size: 34px; color: #E65100; letter-spacing: 2px; }
-#date-line { margin-top: 4px; color: #8D6E63; font-size: 15px; }
-#toolbar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.title-wrap { flex: 1 1 260px; min-width: 260px; }
+h1 { margin: 0; font-size: 34px; color: #E65100; letter-spacing: 2px; white-space: nowrap; }
+#date-line { margin-top: 4px; color: #8D6E63; font-size: 15px; white-space: nowrap; }
+#weather-line { white-space: nowrap; line-height: 1.5; }
+#toolbar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex: 1 1 320px; }
 .tool-btn {
   border: 2px solid #FFCC80; background: #FFFFFF; color: #6D4C41;
   border-radius: 999px; padding: 7px 14px; font-size: 15px; cursor: pointer;
