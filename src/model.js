@@ -69,11 +69,37 @@ export function defaultTemplate(now = Date.now()) {
 }
 
 export function emptyData(now = Date.now()) {
-  return { version: 1, template: defaultTemplate(now), days: {} };
+  return { version: 1, template: defaultTemplate(now), days: {}, longTerm: [] };
+}
+
+// 课表带书（三(9)班课表 2026-12-25 确认）：按星期生成当天要带的书本/物品。
+// 语文/数学为基础固定细节（模板里已有），这里只补当天额外要带的，避免重复。
+// 周一 英语；周二 科学+道德与法治+音乐(排箫)；周三 英语+美术(彩笔/画本)；
+// 周四 道德与法治+音乐(排箫)+科学；周五 无额外。周末无。
+export const TIMETABLE_EXTRAS = {
+  1: [['det-tt-english-book', '英语书'], ['det-tt-english-hw', '英语作业']],
+  2: [['det-tt-science-book', '科学书'], ['det-tt-morals-book', '道德与法治书'], ['det-tt-panpipe', '排箫']],
+  3: [['det-tt-english-book', '英语书'], ['det-tt-english-hw', '英语作业'],
+      ['det-tt-color-pens', '彩笔'], ['det-tt-drawing-book', '画本']],
+  4: [['det-tt-morals-book', '道德与法治书'], ['det-tt-panpipe', '排箫'], ['det-tt-science-book', '科学书']],
+  5: [], 6: [], 0: [],
+};
+
+export function timetableExtras(dateStr) {
+  const wd = new Date(dateStr + 'T00:00:00').getDay();
+  return (TIMETABLE_EXTRAS[wd] ?? []).map(([id, text], i) => ({ id, text, sort: 50 + i }));
+}
+
+// 作业导入确定性 id：同一天同一科目同一内容重复导入不重复添加
+export function importEntryId(dateStr, subId, text) {
+  let h = 5381;
+  const s = `${dateStr}|${subId}|${text}`;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return `entry-import-${h.toString(36)}`;
 }
 
 // 由模板生成某天的快照（固定细节每天出现、未勾；作业条目为空）
-export function makeDay(template, now = Date.now()) {
+export function makeDay(template, dateStr = todayStr(), now = Date.now()) {
   return {
     updatedAt: now,
     review: '',
@@ -89,10 +115,16 @@ export function makeDay(template, now = Date.now()) {
         done: false,
         updatedAt: now,
         entries: [],
-        details: s.details.map((d) => ({
-          id: d.id, text: d.text, sort: d.sort,
-          done: false, source: 'fixed', updatedAt: now, deleted: false,
-        })),
+        details: [
+          ...s.details.map((d) => ({
+            id: d.id, text: d.text, sort: d.sort,
+            done: false, source: 'fixed', updatedAt: now, deleted: false,
+          })),
+          // 课表带书：只加到「书本」子项，确定性 id 多端对齐
+          ...(s.id === 'sub-1-1' ? timetableExtras(dateStr)
+            .filter((d) => !s.details.some((f) => f.text === d.text))
+            .map((d) => ({ ...d, done: false, source: 'timetable', updatedAt: now, deleted: false })) : []),
+        ],
       })),
     })),
   };
@@ -188,7 +220,7 @@ export function dayProgress(day) {
 
 export function ensureDay(data, dateStr, now = Date.now()) {
   if (!data.days[dateStr]) {
-    data.days[dateStr] = makeDay(data.template, now);
+    data.days[dateStr] = makeDay(data.template, dateStr, now);
     refreshMirror(data.days[dateStr], now);
   }
   return data.days[dateStr];
