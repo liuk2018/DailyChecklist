@@ -949,7 +949,9 @@ function migrateData() {
     const old = item1?.subs?.find((s) => s.id === 'sub-interest');
     if (old) {
       item1.subs = item1.subs.filter((s) => s.id !== 'sub-interest');
-      if (!day.interestClass?.present) {
+      // 家长已移除（interestClass 更新时间晚于旧子项）时不复活
+      if (!day.interestClass?.present &&
+          (day.interestClass?.updatedAt ?? 0) <= (old.updatedAt ?? 0)) {
         day.interestClass = { present: true, name: '写字班', done: !!old.done, updatedAt: Date.now() };
       }
     }
@@ -965,7 +967,8 @@ function setupSync() {
     fetchFn: (...args) => fetchFn(...args),
     getLocal: () => data,
     setLocal: async (merged) => {
-      data = merged;
+      // 与当前本地再合并，避免同步期间的删除/修改被旧快照覆盖复活
+      data = mergeData(data, merged);
       migrateData();
       ensureDay(data, todayStr());
       refreshMirror(data.days[todayStr()]);
@@ -1015,6 +1018,7 @@ async function init() {
 
 // ---------------- 更新日志 ----------------
 const CHANGELOG = [
+  ['v0.2.12', '2026-12-25', ['修复写字班/今日额外删除后被同步复活']],
   ['v0.2.11', '2026-12-25', ['写字班只显示不勾选']],
   ['v0.2.10', '2026-12-25', ['分区顺序：8 项清单 → 每周作业 → 写字班 → 今日额外', '长期作业改名每周作业']],
   ['v0.2.9', '2026-12-25', ['修复写字班迁移：旧兴趣班子项同步后仍残留第 1 项的问题']],
