@@ -159,6 +159,11 @@
         </label>
         <p class="hint">默认武汉市洪山区虎泉街附近；天气显示在日期下方（今天/明天）。</p>
         <hr />
+        <div class="edit-label">更新日志</div>
+        <div class="settings-actions">
+          <button id="btn-changelog" class="tool-btn">查看更新日志</button>
+        </div>
+        <hr />
         <div class="edit-label">应用更新</div>
         <div class="settings-actions">
           <button id="btn-check-update" class="tool-btn">检查更新</button>
@@ -178,6 +183,16 @@
         </div>
         <div id="pin-change-status"></div>
       </div>
+    </div>
+  </div>
+
+  <div id="changelog-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span>📋 更新日志</span>
+        <button id="changelog-close" class="tool-btn">✕</button>
+      </div>
+      <div id="changelog-body" class="settings-body"></div>
     </div>
   </div>
 
